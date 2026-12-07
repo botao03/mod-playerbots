@@ -63,9 +63,9 @@ bool IsPopulationClient(Player const* player)
 bool SameRequest(BotPopulationAssignment const& left, BotPopulationAssignment const& right)
 {
     return std::tie(left.Purpose, left.Map, left.Zone, left.Queue, left.Bracket, left.Team,
-               left.Role, left.Rated, left.Dungeons, left.Nearby) ==
+               left.WorldTerritory, left.Role, left.Rated, left.Dungeons, left.Nearby) ==
         std::tie(right.Purpose, right.Map, right.Zone, right.Queue, right.Bracket, right.Team,
-            right.Role, right.Rated, right.Dungeons, right.Nearby) &&
+            right.WorldTerritory, right.Role, right.Rated, right.Dungeons, right.Nearby) &&
         (!left.Nearby || left.Owner == right.Owner) &&
         (left.Purpose != BotPopulationPurpose::Dungeon ||
             (left.Owner == right.Owner && left.Level == right.Level));
@@ -82,6 +82,22 @@ bool SupportsRole(uint8 playerClass, uint8 role)
     return true;
 }
 
+std::optional<TeamId> GetWorldSpawnTerritory(Map const& map, Position const& position, uint32 expectedZone)
+{
+    uint32 zoneId, areaId;
+    map.GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, position.GetPositionX(), position.GetPositionY(),
+        position.GetPositionZ());
+    if (zoneId != expectedZone)
+        return std::nullopt;
+    return sTravelMgr.GetRandomBotSpawnTeam(map.GetId(), zoneId, areaId);
+}
+
+bool IsNearbySpawnOwner(Player const* owner, Map const* map, uint32 zone)
+{
+    return IsPopulationClient(owner) && !owner->IsBeingTeleported() && owner->GetPhaseMask() == PHASEMASK_NORMAL &&
+        owner->GetMap() == map && owner->GetZoneId() == zone;
+}
+
 bool FindWorldLocation(TeamId team, BotPopulationAssignment& assignment)
 {
     Map* map = sMapMgr->FindMap(assignment.Map, 0);
@@ -89,12 +105,19 @@ bool FindWorldLocation(TeamId team, BotPopulationAssignment& assignment)
     FactionTemplateEntry const* faction = race ? sFactionTemplateStore.LookupEntry(race->FactionID) : nullptr;
     if (!map || !faction)
         return false;
+    ChrRacesEntry const* otherRace = assignment.WorldTerritory == TEAM_NEUTRAL
+        ? sChrRacesStore.LookupEntry(team == TEAM_ALLIANCE ? RACE_ORC : RACE_HUMAN) : nullptr;
+    auto safeLocation = [&](WorldLocation const& location)
+    {
+        return GetWorldSpawnTerritory(*map, location, assignment.Zone) == assignment.WorldTerritory &&
+            sTravelMgr.IsPopulationLocationSafe(location, race->FactionID) &&
+            (!otherRace || sTravelMgr.IsPopulationLocationSafe(location, otherRace->FactionID));
+    };
     if (assignment.Nearby)
     {
         Player* owner = ObjectAccessor::FindConnectedPlayer(assignment.Owner);
-        if (!IsPopulationClient(owner) || owner->IsBeingTeleported() || owner->GetMap() != map ||
-            owner->GetTeamId() != team ||
-            !IsPopulationPatrolZone(assignment.Zone, owner->GetZoneId()))
+        if (!IsNearbySpawnOwner(owner, map, assignment.Zone) ||
+            GetWorldSpawnTerritory(*map, *owner, assignment.Zone) != assignment.WorldTerritory)
             return false;
         for (uint32 attempt = 0; attempt < 80; ++attempt)
         {
@@ -109,15 +132,15 @@ bool FindWorldLocation(TeamId team, BotPopulationAssignment& assignment)
                     x, y, z + 1.0f, PHASEMASK_NORMAL, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
                 continue;
             WorldLocation location(assignment.Map, x, y, z + 0.1f, angle);
-            if (!IsPopulationPatrolZone(assignment.Zone, sMapMgr->GetZoneId(PHASEMASK_NORMAL, location)) ||
-                !sTravelMgr.IsPopulationLocationSafe(location, race->FactionID))
+            if (!safeLocation(location))
                 continue;
             assignment.Location = location;
             return true;
         }
         return false;
     }
-    auto const& locations = sTravelMgr.GetPopulationLocations(assignment.Map, assignment.Zone);
+    auto const& locations = sTravelMgr.GetPopulationLocations(assignment.Map, assignment.Zone,
+        assignment.WorldTerritory);
     if (locations.empty())
         return false;
     bool capital = IsPopulationCapital(assignment.Zone);
@@ -138,8 +161,7 @@ bool FindWorldLocation(TeamId team, BotPopulationAssignment& assignment)
                 x, y, z + 1.0f, PHASEMASK_NORMAL, LINEOFSIGHT_ALL_CHECKS, VMAP::ModelIgnoreFlags::Nothing))
             continue;
         WorldLocation location(assignment.Map, x, y, z + 0.1f, angle);
-        if (!IsPopulationPatrolZone(assignment.Zone, sMapMgr->GetZoneId(PHASEMASK_NORMAL, location)) ||
-            !sTravelMgr.IsPopulationLocationSafe(location, race->FactionID))
+        if (!safeLocation(location))
             continue;
         assignment.Location = location;
         return true;
@@ -161,9 +183,7 @@ bool ResolveWorldAssignment(uint8 playerClass, TeamId team, BotPopulationAssignm
             return false;
         low = std::max(DEATH_KNIGHT_MIN_LEVEL, low);
     }
-    AreaTableEntry const* area = sAreaTableStore.LookupEntry(assignment.Zone);
-    if (area && ((area->team == 4 && team == TEAM_ALLIANCE) ||
-        (area->team == 2 && team == TEAM_HORDE)))
+    if (assignment.WorldTerritory != TEAM_NEUTRAL && assignment.WorldTerritory != team)
         return false;
     assignment.Level = urand(std::max(1u, low), std::min(MAX_PLAYER_LEVEL, high));
     if (capital)
@@ -321,8 +341,8 @@ void RandomPlayerbotMgr::UpdatePopulation()
     struct Region
     {
         uint32 Players = 0;
-        std::array<uint32, TEAM_NEUTRAL> FactionPlayers{};
-        std::array<uint32, TEAM_NEUTRAL> Level{1, 1};
+        uint32 Level = 1;
+        std::array<uint32, TEAM_NEUTRAL> FactionLevel{};
     };
     std::map<std::pair<uint32, uint32>, Region> regions;
     std::set<ObjectGuid> onlineClients;
@@ -335,24 +355,30 @@ void RandomPlayerbotMgr::UpdatePopulation()
         if (player->IsInWorld() && !player->IsBeingTeleported() && !player->GetMap()->Instanceable())
         {
             uint32 map = player->GetMapId();
-            if (std::find(sPlayerbotAIConfig.RandomBotMaps.begin(), sPlayerbotAIConfig.RandomBotMaps.end(), map) ==
-                sPlayerbotAIConfig.RandomBotMaps.end())
+            if (player->GetPhaseMask() != PHASEMASK_NORMAL ||
+                !sTravelMgr.GetRandomBotSpawnTeam(map, player->GetZoneId(), player->GetAreaId()) ||
+                std::find(sPlayerbotAIConfig.RandomBotMaps.begin(), sPlayerbotAIConfig.RandomBotMaps.end(), map) ==
+                    sPlayerbotAIConfig.RandomBotMaps.end())
             {
                 _populationOutdoorPresence.erase(guid);
                 continue;
             }
-            _populationOutdoorPresence[guid] = {map, player->GetMap()->GetZoneId(PHASEMASK_NORMAL,
-                player->GetPositionX(), player->GetPositionY(), player->GetPositionZ()), player->GetLevel()};
+            _populationOutdoorPresence[guid] = {map, player->GetZoneId(), player->GetLevel()};
         }
         else if (!_populationOutdoorPresence.contains(guid) && player->IsInWorld() &&
-            player->GetMap()->Instanceable())
+            player->GetMap()->Instanceable() && player->GetPhaseMask() == PHASEMASK_NORMAL)
         {
             WorldLocation const& entry = player->GetEntryPoint();
             MapEntry const* map = sMapStore.LookupEntry(entry.GetMapId());
             if (map && !map->Instanceable() && std::find(sPlayerbotAIConfig.RandomBotMaps.begin(),
                 sPlayerbotAIConfig.RandomBotMaps.end(), entry.GetMapId()) != sPlayerbotAIConfig.RandomBotMaps.end())
-                _populationOutdoorPresence[guid] = {entry.GetMapId(),
-                    sMapMgr->GetZoneId(PHASEMASK_NORMAL, entry), player->GetLevel()};
+            {
+                uint32 zoneId, areaId;
+                sMapMgr->GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, entry.GetMapId(),
+                    entry.GetPositionX(), entry.GetPositionY(), entry.GetPositionZ());
+                if (sTravelMgr.GetRandomBotSpawnTeam(entry.GetMapId(), zoneId, areaId))
+                    _populationOutdoorPresence[guid] = {entry.GetMapId(), zoneId, player->GetLevel()};
+            }
         }
         auto presence = _populationOutdoorPresence.find(guid);
         if (presence == _populationOutdoorPresence.end())
@@ -363,55 +389,97 @@ void RandomPlayerbotMgr::UpdatePopulation()
         auto const& outdoor = presence->second;
         auto& region = regions[{outdoor.Map, outdoor.Zone}];
         ++region.Players;
-        ++region.FactionPlayers[team];
-        region.Level[team] = outdoor.Level;
+        region.Level = outdoor.Level;
+        region.FactionLevel[team] = outdoor.Level;
     }
     std::erase_if(_populationOutdoorPresence, [&](auto const& entry) { return !onlineClients.contains(entry.first); });
+    std::erase_if(_populationNeutralAllianceSlots, [&](auto const& entry) { return !regions.contains(entry.first); });
     std::vector<PopulationZoneDemand> zoneDemands;
     for (auto const& [key, region] : regions)
         zoneDemands.push_back({key.first, key.second, region.Players});
     for (auto const& quota : PlanWorldPopulation(std::move(zoneDemands),
         sPlayerbotAIConfig.PopulationWorldCount, sPlayerbotAIConfig.PopulationMinPerZone))
     {
-        Region const& region = regions.at({quota.Map, quota.Zone});
-        auto const [allianceBots, hordeBots] = SplitWorldPopulationByFaction(quota.Bots,
-            region.FactionPlayers[TEAM_ALLIANCE], region.FactionPlayers[TEAM_HORDE]);
-        for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
+        if (!sTravelMgr.GetRandomBotSpawnTeam(quota.Map, quota.Zone, quota.Zone))
+            continue;
+
+        auto const key = std::make_pair(quota.Map, quota.Zone);
+        Region const& region = regions.at(key);
+        Map const* map = sMapMgr->FindMap(quota.Map, 0);
+        uint32 remaining = quota.Bots;
+        std::size_t neutralSlot = 0;
+        auto addRequests = [&](TeamId territory, uint32 slots, ObjectGuid owner = ObjectGuid::Empty)
         {
-            uint32 ordinary = team == TEAM_ALLIANCE ? allianceBots : hordeBots;
-            if (!ordinary)
-                continue;
-            BotPopulationAssignment assignment;
-            assignment.Map = quota.Map;
-            assignment.Zone = quota.Zone;
-            assignment.Team = team;
-            auto [low, high] = sTravelMgr.GetZoneLevelRange(assignment.Zone);
-            if (!high)
+            std::array<uint32, TEAM_NEUTRAL> counts{};
+            if (territory == TEAM_NEUTRAL)
             {
-                AreaTableEntry const* area = sAreaTableStore.LookupEntry(assignment.Zone);
-                low = area && area->area_level > 0
-                    ? std::min<uint32>(MAX_PLAYER_LEVEL, area->area_level) : region.Level[team];
+                // Keep each fair draw for the lifetime of the region's demand.
+                std::tie(counts[TEAM_ALLIANCE], counts[TEAM_HORDE]) = SplitNeutralWorldPopulation(slots, neutralSlot,
+                    _populationNeutralAllianceSlots[key], [] { return urand(0, 1) == 0; });
             }
-            assignment.Level = low;
-            if (sPlayerbotAIConfig.PopulationNearbySpawns)
-                for (auto const& [guid, player] : ObjectAccessor::GetPlayers())
+            else
+                counts[territory] = slots;
+
+            auto const [low, high] = sTravelMgr.GetZoneLevelRange(quota.Zone);
+            AreaTableEntry const* zone = sAreaTableStore.LookupEntry(quota.Zone);
+            for (TeamId team : {TEAM_ALLIANCE, TEAM_HORDE})
+                if (counts[team])
                 {
-                    if (!ordinary || !IsPopulationClient(player) || player->IsBeingTeleported() ||
-                        player->GetTeamId() != team || player->GetMapId() != quota.Map ||
-                        player->GetMap()->Instanceable() || player->GetZoneId() != quota.Zone)
-                        continue;
-                    auto [count, inserted] = _populationNearbyCounts.try_emplace(guid, 0);
-                    if (inserted)
-                        count->second = urand(1, 3);
-                    BotPopulationAssignment nearby = assignment;
-                    nearby.Nearby = true;
-                    nearby.Owner = guid;
-                    uint32 slots = std::min(ordinary, count->second);
-                    requests.push_back({nearby, slots});
-                    ordinary -= slots;
+                    BotPopulationAssignment assignment;
+                    assignment.Map = quota.Map;
+                    assignment.Zone = quota.Zone;
+                    assignment.Team = team;
+                    assignment.WorldTerritory = territory;
+                    assignment.Owner = owner;
+                    assignment.Nearby = !owner.IsEmpty();
+                    uint32 const playerLevel = region.FactionLevel[team] ? region.FactionLevel[team] : region.Level;
+                    assignment.Level = high ? low : (zone && zone->area_level > 0
+                        ? std::min<uint32>(MAX_PLAYER_LEVEL, zone->area_level) : playerLevel);
+                    requests.push_back({assignment, counts[team]});
                 }
-            if (ordinary)
-                requests.push_back({assignment, ordinary});
+        };
+
+        if (map && sPlayerbotAIConfig.PopulationNearbySpawns)
+            for (auto const& [guid, player] : ObjectAccessor::GetPlayers())
+            {
+                if (!remaining)
+                    break;
+                if (!IsNearbySpawnOwner(player, map, quota.Zone))
+                    continue;
+                auto const territory = sTravelMgr.GetRandomBotSpawnTeam(quota.Map, quota.Zone, player->GetAreaId());
+                if (!territory)
+                    continue;
+                auto [count, inserted] = _populationNearbyCounts.try_emplace(guid, 0);
+                if (inserted)
+                    count->second = urand(1, 3);
+                uint32 const slots = std::min(remaining, count->second);
+                addRequests(*territory, slots, guid);
+                remaining -= slots;
+            }
+        if (!remaining)
+            continue;
+
+        std::array<std::size_t, TEAM_NEUTRAL + 1> anchors{};
+        std::size_t totalAnchors = 0;
+        for (TeamId territory : {TEAM_ALLIANCE, TEAM_HORDE, TEAM_NEUTRAL})
+        {
+            anchors[territory] = sTravelMgr.GetPopulationLocations(quota.Map, quota.Zone, territory).size();
+            totalAnchors += anchors[territory];
+        }
+        if (!totalAnchors)
+            continue;
+
+        // Allocate ordinary slots by the available terrain before choosing a faction for neutral slots.
+        std::size_t cumulativeAnchors = 0;
+        uint32 allocated = 0;
+        for (TeamId territory : {TEAM_ALLIANCE, TEAM_HORDE, TEAM_NEUTRAL})
+        {
+            cumulativeAnchors += anchors[territory];
+            uint32 const throughTerritory = static_cast<uint32>(
+                (uint64(remaining) * cumulativeAnchors + totalAnchors / 2) / totalAnchors);
+            if (throughTerritory > allocated)
+                addRequests(territory, throughTerritory - allocated);
+            allocated = throughTerritory;
         }
     }
 
@@ -580,7 +648,8 @@ void RandomPlayerbotMgr::UpdatePopulation()
         if (reservation.Assignment.Purpose == BotPopulationPurpose::World)
             if (Player* bot = GetPlayerBot(id))
             {
-                if (HasClientInGroup(bot))
+                PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+                if (HasClientInGroup(bot) || (ai && ai->IsDepartingGroup()))
                     retainedWorldBots.insert(id);
                 else if (HasClientGroupInvite(bot))
                 {
@@ -589,7 +658,7 @@ void RandomPlayerbotMgr::UpdatePopulation()
                     if (!state || !state->Prepared)
                         continue;
                     retainedWorldBots.insert(id);
-                    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+                    if (ai)
                         if (bot->IsInWorld() && !bot->IsBeingTeleported() && !bot->GetSession()->IsLoggingOut())
                         {
                             AcceptInvitationAction accept(ai);
@@ -814,11 +883,14 @@ void RandomPlayerbotMgr::UpdatePopulation()
             Player* owner = reservation.Assignment.Nearby
                 ? ObjectAccessor::FindConnectedPlayer(reservation.Assignment.Owner) : nullptr;
             float ownerDistance = owner ? owner->GetExactDist2d(bot) : 0.0f;
-            bool spawnAllowed = !reservation.Assignment.Nearby ||
-                (IsPopulationClient(owner) && owner->GetMap() == bot->GetMap() &&
+            bool const spawnAllowed = !reservation.Assignment.Nearby ||
+                (IsNearbySpawnOwner(owner, bot->GetMap(), reservation.Assignment.Zone) &&
+                    GetWorldSpawnTerritory(*bot->GetMap(), *owner, reservation.Assignment.Zone) ==
+                        reservation.Assignment.WorldTerritory &&
                     ownerDistance >= NEARBY_SPAWN_MIN_DISTANCE && ownerDistance <= NEARBY_SPAWN_MAX_DISTANCE);
             if (location.GetMapId() == reservation.Assignment.Map &&
-                IsPopulationPatrolZone(reservation.Assignment.Zone, bot->GetZoneId()) && spawnAllowed)
+                GetWorldSpawnTerritory(*bot->GetMap(), location, reservation.Assignment.Zone) ==
+                    reservation.Assignment.WorldTerritory && spawnAllowed)
                 bot->SetPhaseMask(PHASEMASK_NORMAL, true);
             else
             {

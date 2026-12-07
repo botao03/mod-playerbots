@@ -118,6 +118,9 @@ bool MoveToPositionAction::Execute(Event /*event*/)
 
 bool MoveToPositionAction::isUseful()
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     PositionInfo pos = context->GetValue<PositionMap&>("position")->Get()[qualifier];
     float distance = AI_VALUE2(float, "distance", std::string("position_") + qualifier);
     return pos.isSet() && distance > sPlayerbotAIConfig.FollowDistance && distance < sPlayerbotAIConfig.ReactDistance;
@@ -156,6 +159,9 @@ bool SetReturnPositionAction::isUseful()
 
 bool ReturnAction::isUseful()
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     PositionInfo pos = context->GetValue<PositionMap&>("position")->Get()[qualifier];
     return pos.isSet() && AI_VALUE2(float, "distance", "position_random") > sPlayerbotAIConfig.FollowDistance;
 }

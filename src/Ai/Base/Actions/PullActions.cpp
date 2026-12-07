@@ -48,6 +48,9 @@ bool PullRequestAction::Execute(Event event)
         return false;
 
     Unit* target = GetPullTarget(event);
+    if (auto focus = botAI->DungeonAssistTarget(); focus && *focus != target)
+        return false;
+
     if (!target || !target->IsInWorld())
     {
         std::string const text = PlayerbotTextMgr::instance().GetBotTextOrDefault(

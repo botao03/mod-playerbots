@@ -24,6 +24,10 @@
 #include "SpellAuras.h"
 #include "Util.h"
 #include "WorldPacket.h"
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <optional>
 #include <stack>
 #include <string_view>
 
@@ -425,6 +429,23 @@ public:
     virtual bool DoSpecificAction(std::string const name, Event event = Event(), bool silent = false,
                                   std::string const qualifier = "");
     void ChangeStrategy(std::string const name, BotState type);
+    // World-thread ownership boundary. An empty gate preserves normal command handling.
+    void SetCommandGate(std::function<bool(Player*)> gate);
+    void SetManagedCorpseRecovery(bool enabled) { _managedCorpseRecovery.store(enabled); }
+    bool HasManagedCorpseRecovery() const;
+    uint32 GetTimeInDeadEngine() const;
+    void SetExternalNonCombatAction(bool active) { _externalNonCombatAction.store(active); }
+    void SetExternalRegroup(bool active);
+    void StopAttacking();
+    // An explicitly requested ride lasts until dismount, combat, or release of external control.
+    void SetExternalMount(bool active) { _externalMount.store(active); }
+    bool HasExternalMount() const { return _externalMount.load(); }
+    void SetExternalStealth(uint32 aura) { _externalStealth.store(aura); }
+    bool HasExternalStealth() const { return _externalStealth.load() != 0; }
+    void DepartGroup(ObjectGuid observer);
+    bool IsDepartingGroup() const { return _pendingDeparture.load() || _departureObserver.load(); }
+    void SetExternalTradeControl(bool active) { _externalTradeControl.store(active); }
+    bool HasExternalTradeControl() const { return _externalTradeControl.load(); }
     void ClearStrategies(BotState type);
     void SelectiveResetStrategies(BotState type);
     std::vector<std::string> GetStrategies(BotState type);
@@ -556,6 +577,8 @@ public:
     float GetRange(std::string const type);
 
     Player* GetBot() { return bot; }
+    // Disengaged outside player-led dungeons. A null target means to hold fire.
+    std::optional<Unit*> DungeonAssistTarget() const;
     Player* GetMaster() { return master; }
     Player* FindNewMaster();
 
@@ -635,7 +658,24 @@ private:
                                    bool mixed = false);
     bool IsTellAllowed(PlayerbotSecurityLevel securityLevel = PLAYERBOT_SECURITY_ALLOW_ALL);
     void UpdateAIGroupMaster();
+    bool UpdateGroupDeparture(uint32 elapsed);
+    std::atomic<uint64> _pendingDeparture{0};
+    std::atomic<uint64> _departureObserver{0};
+    uint32 _departureRemaining = 0;
+    uint32 _departureCheck = 0;
+    uint32 _departureSpline = 0;
     Item* FindItemInInventory(std::function<bool(ItemTemplate const*)> checkItem) const;
+    bool _combatStartedInDuel = false;
+    std::atomic<bool> _managedCorpseRecovery{false};
+    uint32 _enteredDeadEngine = 0;
+    std::atomic<bool> _externalNonCombatAction{false};
+    std::atomic<bool> _externalRegroup{false};
+    std::atomic<bool> _externalTradeControl{false};
+    std::atomic<bool> _externalMount{false};
+    std::atomic<uint32> _externalStealth{0};
+    std::mutex _commandGateMutex;
+    std::function<bool(Player*)> _commandGate;
+    bool CheckCommandGate(Player* issuer);
     void HandleCommands();
     void HandleCommand(uint32 type, std::string const& text, Player& fromPlayer, const uint32 lang = LANG_UNIVERSAL);
     inline bool IsValidUnit(Unit const* unit) const

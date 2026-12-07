@@ -2826,8 +2826,10 @@ Playerbots.SummonAtInnkeepersEnabled = 1
 # Independent world and activity populations. Replaces the legacy random login/count scheduler.
 # Restart the server after enabling or disabling this scheduler.
 # WorldCount is shared across occupied outdoor zones, never multiplied by player/zone count.
-# Each zone's quota is split by its real players' factions, proportional to their player counts.
-# Only factions with players receive world bots; nearby spawns also match their owner's faction.
+# World spawns match the map or camp's faction. Each neutral slot independently draws Alliance or Horde at 50%.
+# The surrounding zone supplies the faction when a camp has no own affiliation.
+# Phased players do not create world spawn demand. Acherus, the Scarlet Enclave, outdoor arenas and Wintergrasp
+# are excluded from world spawning.
 # Incomplete equipment is repaired before spawning and for idle recruited companions, preserving existing gear.
 # Players in instances retain demand in their last outdoor region until returning or logging out.
 # Capitals and outdoor zones have separate spawn/patrol boundaries and share the same WorldCount quota.

@@ -24,11 +24,14 @@
 #include "GatherNodeMgr.h"
 #include "GlobalScript.h"
 #include "GroupMgr.h"
+#include "LFG.h"
+#include "GroupScript.h"
 #include "GroupTeleportFollow.h"
 #include "GuildTaskMgr.h"
 #include "ObjectAccessor.h"
 #include "PlayerScript.h"
 #include "PlayerbotAIConfig.h"
+#include "PlayerbotCompanionControl.h"
 #include "PlayerbotCommandScript.h"
 #include "PlayerbotGuildMgr.h"
 #include "PlayerbotSpellRepository.h"
@@ -52,6 +55,28 @@ bool ShouldRejectBotRequest(Player* requester, Player* target)
            GET_PLAYERBOT_AI(target) && !IsSelfBot(target);
 }
 }
+
+class PlayerbotsGroupDepartureScript : public GroupScript
+{
+public:
+    PlayerbotsGroupDepartureScript() : GroupScript("PlayerbotsGroupDepartureScript", {GROUPHOOK_ON_REMOVE_MEMBER}) {}
+
+    void OnRemoveMember(Group* group, ObjectGuid member, RemoveMethod method, ObjectGuid kicker, char const*) override
+    {
+        if ((method != GROUP_REMOVEMETHOD_KICK && method != GROUP_REMOVEMETHOD_KICK_LFG) ||
+            group->isBGGroup() || group->isBFGroup())
+            return;
+        Player* bot = ObjectAccessor::FindConnectedPlayer(member);
+        PlayerbotAI* ai = bot ? GET_PLAYERBOT_AI(bot) : nullptr;
+        if (!ai || IsSelfBot(bot))
+            return;
+        Player* observer = ObjectAccessor::FindConnectedPlayer(kicker);
+        if (!IsRealPlayer(observer))
+            observer = ai->GetMaster();
+        if (IsRealPlayer(observer))
+            ai->DepartGroup(observer->GetGUID());
+    }
+};
 
 class PlayerbotsDatabaseScript : public DatabaseScript
 {
@@ -192,7 +217,12 @@ public:
 
     bool OnPlayerCanGroupInvite(Player* player, std::string& membername) override
     {
-        if (!ShouldRejectBotRequest(player, ObjectAccessor::FindPlayerByName(membername, false)))
+        Player* target = ObjectAccessor::FindPlayerByName(membername, false);
+        uint64 const owner = target ? Acore::PlayerbotCompanionControl::Owner(target->GetGUID().GetRawValue()) : 0;
+        if (owner)
+            return player && owner == player->GetGUID().GetRawValue() &&
+                target->GetTeamId() == player->GetTeamId();
+        if (!ShouldRejectBotRequest(player, target))
             return true;
 
         player->GetSession()->SendPartyResult(PARTY_OP_INVITE, membername, ERR_INVITE_RESTRICTED);
@@ -753,6 +783,7 @@ void AddSC_randombot_level_mgr();
 void AddPlayerbotsScripts()
 {
     new PlayerbotsBattlefieldScript();
+    new PlayerbotsGroupDepartureScript();
     new PlayerbotsDatabaseScript();
     new PlayerbotsPlayerScript();
     new PlayerbotsMiscScript();

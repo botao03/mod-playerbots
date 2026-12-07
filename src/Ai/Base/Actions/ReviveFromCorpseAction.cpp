@@ -9,6 +9,7 @@
 #include "Event.h"
 #include "FleeManager.h"
 #include "GameGraveyard.h"
+#include "GameTime.h"
 #include "MapMgr.h"
 #include "PlayerbotTextMgr.h"
 #include "Playerbots.h"
@@ -46,17 +47,14 @@ bool ReviveFromCorpseAction::Execute(Event event)
     if (!corpse)
         return false;
 
-    // if (corpse->GetGhostTime() + bot->GetCorpseReclaimDelay(corpse->GetType() == CORPSE_RESURRECTABLE_PVP) >
-    // time(nullptr))
-    //     return false;
+    if (corpse->GetGhostTime() + bot->GetCorpseReclaimDelay(corpse->GetType() == CORPSE_RESURRECTABLE_PVP) >
+        GameTime::GetGameTime().count())
+        return false;
 
-    if (groupLeader)
-    {
-        if (!GET_PLAYERBOT_AI(groupLeader) && groupLeader->isDead() && groupLeader->GetCorpse() &&
-            ServerFacade::instance().IsDistanceLessThan(AI_VALUE2(float, "distance", "group leader"),
-                                              sPlayerbotAIConfig.FarDistance))
-            return false;
-    }
+    if (groupLeader && !GET_PLAYERBOT_AI(groupLeader) && groupLeader->isDead() && groupLeader->GetCorpse() &&
+        !botAI->HasManagedCorpseRecovery() && ServerFacade::instance().IsDistanceLessThan(
+            AI_VALUE2(float, "distance", "group leader"), sPlayerbotAIConfig.FarDistance))
+        return false;
 
     if (!botAI->HasGameClientMaster())
     {
@@ -76,7 +74,7 @@ bool ReviveFromCorpseAction::Execute(Event event)
     packet << bot->GetGUID();
     bot->GetSession()->HandleReclaimCorpseOpcode(packet);
 
-    return true;
+    return bot->IsAlive();
 }
 
 bool FindCorpseAction::Execute(Event /*event*/)
@@ -89,12 +87,14 @@ bool FindCorpseAction::Execute(Event /*event*/)
     if (!corpse)
         return false;
 
-    // if (groupLeader)
-    // {
-    //     if (!GET_PLAYERBOT_AI(groupLeader) &&
-    //         ServerFacade::instance().IsDistanceLessThan(AI_VALUE2(float, "distance", "group leader"),
-    //         sPlayerbotAIConfig.FarDistance)) return false;
-    // }
+    int64 const deadTime = time(nullptr) - corpse->GetGhostTime();
+    if (botAI->HasManagedCorpseRecovery())
+    {
+        if (corpse->IsWithinDistInMap(bot, CORPSE_RECLAIM_RADIUS, true))
+            return false;
+        if (deadTime >= 10 * MINUTE)
+            return botAI->DoSpecificAction("spirit healer", Event(), true);
+    }
 
     uint32 dCount = AI_VALUE(uint32, "death count");
 
@@ -119,7 +119,6 @@ bool FindCorpseAction::Execute(Event /*event*/)
 
     float reclaimDist = CORPSE_RECLAIM_RADIUS - 5.0f;
     float corpseDist = botPos.distance(corpsePos);
-    int64 deadTime = time(nullptr) - corpse->GetGhostTime();
 
     bool moveToLeader = groupLeader && groupLeader != bot && leaderPos.fDist(corpsePos) < reclaimDist;
 
@@ -321,6 +320,9 @@ bool SpiritHealerAction::Execute(Event /*event*/)
     GraveyardStruct const* ClosestGrave =
         GetGrave(dCount > 10 || deadTime > 15 * MINUTE || AI_VALUE(uint8, "durability") < 10);
 
+    if (!ClosestGrave)
+        return false;
+
     if (bot->GetDistance2d(ClosestGrave->x, ClosestGrave->y) < sPlayerbotAIConfig.SightDistance)
     {
         GuidVector npcs = AI_VALUE(GuidVector, "nearest npcs");
@@ -344,11 +346,6 @@ bool SpiritHealerAction::Execute(Event /*event*/)
                 return true;
             }
         }
-    }
-
-    if (!ClosestGrave)
-    {
-        return false;
     }
 
     bool moved = false;

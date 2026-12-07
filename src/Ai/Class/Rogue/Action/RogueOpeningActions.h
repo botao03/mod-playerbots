@@ -12,6 +12,8 @@
 class PlayerbotAI;
 class Unit;
 
+inline constexpr uint32 SPELL_ROGUE_SAP_RANK_1 = 6770;
+
 bool CanRogueSapTarget(Unit const* target);
 
 class CastSapAction : public CastMeleeSpellAction

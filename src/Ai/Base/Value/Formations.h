@@ -11,6 +11,7 @@
 #include "NamedObjectContext.h"
 #include "PlayerbotAIConfig.h"
 #include "TravelMgr.h"
+#include <memory>
 
 class Player;
 class PlayerbotAI;
@@ -23,6 +24,7 @@ public:
     virtual std::string const GetTargetName() { return ""; }
     virtual WorldLocation GetLocation() { return NullLocation; }
     virtual float GetMaxDistance() { return sPlayerbotAIConfig.FollowDistance; }
+    virtual Player* GetAnchor() { return GetMaster(); }
     virtual float GetProximityFollowRadius() { return 0.0f; }
     static WorldLocation NullLocation;
     static bool IsNullLocation(WorldLocation const& loc);
@@ -58,14 +60,23 @@ public:
     virtual WorldLocation GetLocationInternal() { return NullLocation; }
 };
 
+class OrderedFollowFormation;
+
 class FormationValue : public ManualSetValue<Formation*>
 {
 public:
     FormationValue(PlayerbotAI* botAI);
     ~FormationValue();
+    static FormationValue* For(PlayerbotAI* ai);
+    Formation* Get() override;
+    void FollowAtDistance(Player* player, float distance);
+    void ClearFollowOrder();
 
     std::string const Save() override;
     bool Load(std::string const value) override;
+
+private:
+    std::unique_ptr<OrderedFollowFormation> _order;
 };
 
 class SetFormationAction : public Action

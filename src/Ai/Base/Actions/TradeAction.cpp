@@ -13,6 +13,9 @@
 
 bool TradeAction::Execute(Event event)
 {
+    if (botAI->HasExternalTradeControl())
+        return false;
+
     std::string const text = event.getParam();
 
     // If text starts with any excluded prefix, don't process it further.

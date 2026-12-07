@@ -1634,8 +1634,7 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
 {
     if (GetBotPopulation(bot))
         return;
-    // ignore when alrdy teleported or not in the world yet.
-    if (bot->IsBeingTeleported() || !bot->IsInWorld())
+    if (bot->IsBeingTeleported() || !bot->IsInWorld() || bot->GetPhaseMask() != PHASEMASK_NORMAL)
         return;
 
     // no teleport / movement update when rooted.
@@ -1708,29 +1707,24 @@ void RandomPlayerbotMgr::RandomTeleport(Player* bot, std::vector<WorldLocation>&
         if (!map)
             continue;
 
-        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(map->GetZoneId(bot->GetPhaseMask(), x, y, z));
-        if (!zone)
+        if (map->IsInWater(PHASEMASK_NORMAL, x, y, z, bot->GetCollisionHeight()))
             continue;
 
-        AreaTableEntry const* area = sAreaTableStore.LookupEntry(map->GetAreaId(bot->GetPhaseMask(), x, y, z));
-        if (!area)
-            continue;
-
-        // Do not teleport to enemy zones if level is low
-        if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
-            continue;
-
-        if (zone->team == 2 && bot->GetTeamId() == TEAM_HORDE)
-            continue;
-
-        if (map->IsInWater(bot->GetPhaseMask(), x, y, z, bot->GetCollisionHeight()))
-            continue;
-
-        float ground = map->GetHeight(bot->GetPhaseMask(), x, y, z + 0.5f);
+        float ground = map->GetHeight(PHASEMASK_NORMAL, x, y, z + 0.5f);
         if (ground <= INVALID_HEIGHT)
             continue;
 
         z = 0.05f + ground;
+
+        uint32 zoneId, areaId;
+        map->GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, x, y, z);
+        auto const territory = sTravelMgr.GetRandomBotSpawnTeam(map->GetId(), zoneId, areaId);
+        if (!territory || (*territory != TEAM_NEUTRAL && *territory != bot->GetTeamId()))
+            continue;
+        AreaTableEntry const* zone = sAreaTableStore.LookupEntry(zoneId);
+        AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId);
+        if (!zone || !area)
+            continue;
 
         if (!botAI->StarterLevelDistanceCheck(bot, loc, true))
             continue;
@@ -1886,7 +1880,7 @@ std::vector<WorldLocation> RandomPlayerbotMgr::GetPlayerZoneTeleportLocations(st
     // this is a pass over the online player list, not a world-wide scan.
     for (Player* player : players)
     {
-        if (!player || !player->IsInWorld() || player->IsGameMaster())
+        if (!player || !player->IsInWorld() || player->IsGameMaster() || player->GetPhaseMask() != PHASEMASK_NORMAL)
             continue;
 
         Map* map = player->GetMap();
@@ -1899,10 +1893,9 @@ std::vector<WorldLocation> RandomPlayerbotMgr::GetPlayerZoneTeleportLocations(st
         if (map->Instanceable())
             continue;
 
-        // Resolve the player zone the same way as the candidate locations below (unphased terrain),
-        // so a player standing in a phased area still matches its underlying zone.
-        uint32 zoneId = map->GetZoneId(PHASEMASK_NORMAL, player->GetPositionX(), player->GetPositionY(),
-                                       player->GetPositionZ());
+        uint32 const zoneId = player->GetZoneId();
+        if (!sTravelMgr.GetRandomBotSpawnTeam(map->GetId(), zoneId, player->GetAreaId()))
+            continue;
         playerMaps.insert(map->GetId());
         playerMapZones.insert(std::make_pair(map->GetId(), zoneId));
     }
@@ -1916,21 +1909,15 @@ std::vector<WorldLocation> RandomPlayerbotMgr::GetPlayerZoneTeleportLocations(st
         if (playerMaps.find(loc.GetMapId()) == playerMaps.end())
             continue;
 
-        uint32 zoneId = sMapMgr->GetZoneId(PHASEMASK_NORMAL, loc);
+        uint32 zoneId, areaId;
+        sMapMgr->GetZoneAndAreaId(PHASEMASK_NORMAL, zoneId, areaId, loc.GetMapId(), loc.GetPositionX(),
+            loc.GetPositionY(), loc.GetPositionZ());
         if (playerMapZones.find(std::make_pair(loc.GetMapId(), zoneId)) == playerMapZones.end())
             continue;
 
-        // Skip enemy-faction zones, matching the check in RandomTeleport. This has to be done here:
-        // the caller only falls back to normal teleporting when the filtered set is empty, so keeping
-        // a hostile location would let the downstream team check drain the set and strand the bot.
-        if (AreaTableEntry const* zone = sAreaTableStore.LookupEntry(zoneId))
-        {
-            if (zone->team == 4 && bot->GetTeamId() == TEAM_ALLIANCE)
-                continue;
-
-            if (zone->team == 2 && bot->GetTeamId() == TEAM_HORDE)
-                continue;
-        }
+        auto const territory = sTravelMgr.GetRandomBotSpawnTeam(loc.GetMapId(), zoneId, areaId);
+        if (!territory || (*territory != TEAM_NEUTRAL && *territory != bot->GetTeamId()))
+            continue;
 
         filtered.push_back(loc);
     }

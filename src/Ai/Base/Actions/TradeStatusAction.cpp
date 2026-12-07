@@ -19,6 +19,9 @@
 
 bool TradeStatusAction::Execute(Event event)
 {
+    if (botAI->HasExternalTradeControl())
+        return false;
+
     if (IsSelfBot(bot))
         return false;
 

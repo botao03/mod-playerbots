@@ -7,6 +7,8 @@
 #include "BotPopulation.h"
 #include "BotPopulationPolicy.h"
 #include "PlayerbotAI.h"
+#include "PlayerbotChatControl.h"
+#include "PlayerbotCompanionControl.h"
 #include "InstanceExitCleanup.h"
 #include "AiFactory.h"
 #include "BattlegroundSA.h"
@@ -37,6 +39,8 @@
 #include "MapMgr.h"
 #include "MotionMaster.h"
 #include "MoveSplineInit.h"
+#include "MoveSpline.h"
+#include "PathGenerator.h"
 #include "NewRpgStrategy.h"
 #include "ObjectGuid.h"
 #include "ObjectMgr.h"
@@ -68,6 +72,40 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <utility>
+
+namespace Acore::PlayerbotChatControl
+{
+    namespace
+    {
+        std::mutex nativeCommandFilterMutex;
+        std::unordered_map<uint64, NativeCommandFilter> nativeCommandFilters;
+    }
+
+    void SetNativeCommandFilter(uint64 botGuid, NativeCommandFilter filter)
+    {
+        std::lock_guard<std::mutex> lock(nativeCommandFilterMutex);
+        if (filter)
+            nativeCommandFilters[botGuid] = std::move(filter);
+        else
+            nativeCommandFilters.erase(botGuid);
+    }
+
+    bool AllowNativeCommand(uint64 botGuid, Player* issuer, std::string const& message)
+    {
+        NativeCommandFilter filter;
+        {
+            std::lock_guard<std::mutex> lock(nativeCommandFilterMutex);
+            auto const found = nativeCommandFilters.find(botGuid);
+            if (found == nativeCommandFilters.end())
+                return true;
+            filter = found->second;
+        }
+        // A filter may release control and unregister itself.
+        return filter(issuer, message);
+    }
+}
 
 namespace
 {
@@ -387,6 +425,87 @@ PlayerbotAI::~PlayerbotAI()
         PlayerbotsMgr::instance().RemovePlayerBotData(bot->GetGUID(), true);
 }
 
+void PlayerbotAI::DepartGroup(ObjectGuid observer)
+{
+    _pendingDeparture.store(observer.GetRawValue());
+}
+
+bool PlayerbotAI::UpdateGroupDeparture(uint32 elapsed)
+{
+    if (uint64 const observer = _pendingDeparture.exchange(0))
+    {
+        _departureObserver.store(observer);
+        _departureRemaining = 2 * MINUTE * IN_MILLISECONDS;
+        _departureCheck = 0;
+        _departureSpline = 0;
+        if (!bot->GetGroup() && master && !sRandomPlayerbotMgr.IsRandomBot(bot))
+            ChangeStrategy("-follow", BOT_STATE_NON_COMBAT);
+    }
+    if (bot->GetGroup() || bot->GetGroupInvite() || !bot->IsAlive() || bot->InBattleground() ||
+        bot->IsInFlight() || bot->GetVehicle() || elapsed >= _departureRemaining)
+    {
+        _departureObserver.store(0);
+        ResetActionDuration();
+        return false;
+    }
+
+    _departureRemaining -= elapsed;
+    if (bot->IsInCombat() || bot->duel)
+        return false;
+    if (_departureCheck > elapsed)
+    {
+        _departureCheck -= elapsed;
+        return true;
+    }
+
+    _departureCheck = IN_MILLISECONDS;
+    Player* observer = ObjectAccessor::GetPlayer(*bot, ObjectGuid(_departureObserver.load()));
+    if (!observer || (!observer->HaveAtClient(bot) && bot->GetExactDist2d(observer) > 30.0f))
+    {
+        _departureObserver.store(0);
+        ResetActionDuration();
+        return false;
+    }
+
+    // Clear the old follow/stay state before launching the first leg, even if an idle delay is pending.
+    UpdateAIGroupMaster();
+    if (!CanMove() || bot->GetTransport())
+        return false;
+
+    float const away = observer->GetAngle(bot) - bot->GetOrientation();
+    if (!bot->movespline->Finalized() && _departureSpline && bot->movespline->GetId() == _departureSpline)
+        return true;
+
+    for (float offset : {0.0f, 0.8f, -0.8f, 1.5f, -1.5f})
+    {
+        Position const dest = bot->GetNearPosition(28.0f, away + offset);
+        if (bot->GetExactDist2d(&dest) < 3.0f)
+            continue;
+        PathGenerator path(bot);
+        path.SetSlopeCheck(true);
+        constexpr auto invalidPath = PATHFIND_NOPATH | PATHFIND_SHORTCUT |
+            PATHFIND_FARFROMPOLY | PATHFIND_NOT_USING_PATH;
+        if (!path.CalculatePath(dest.GetPositionX(), dest.GetPositionY(), dest.GetPositionZ()) ||
+            (path.GetPathType() & invalidPath) || path.GetPath().size() < 2)
+            continue;
+        auto const& end = path.GetPath().back();
+        if (bot->GetExactDist2d(end.x, end.y) < 3.0f ||
+            observer->GetExactDist2d(end.x, end.y) <= observer->GetExactDist2d(bot))
+            continue;
+        bot->SetStandState(UNIT_STAND_STATE_STAND);
+        bot->GetMotionMaster()->Clear();
+        bot->CastStop();
+        Movement::MoveSplineInit move(bot);
+        move.MovebyPath(path.GetPath());
+        move.SetWalk(false);
+        // The spline owns this leg. Recheck early in case losing the lease stops it.
+        _departureCheck = std::max<int32>(250, std::min<int32>(move.Launch(), IN_MILLISECONDS));
+        _departureSpline = bot->movespline->GetId();
+        return true;
+    }
+    return true;
+}
+
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
     // Handle the AI check delay
@@ -405,6 +524,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     if (BattlegroundSA::IsCombatPaused(bot->FindMap()))
         return;
+
+    if (IsDepartingGroup() && UpdateGroupDeparture(elapsed))
+        return;
+
+    if (uint32 const stealth = _externalStealth.load())
+        if (!bot->HasAura(stealth) || bot->IsInCombat() || bot->duel)
+            SetExternalStealth(0);
 
     StrandBoatState const strandBoat = HandleStrandBoat(bot);
     if (strandBoat == StrandBoatState::Landing)
@@ -594,7 +720,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
 bool PlayerbotAI::UpdateAIReaction(uint32 elapsed, bool minimal, bool canControlSelf)
 {
-    if (!reactionEngine)
+    if (!reactionEngine || (_externalRegroup.load() && bot->IsAlive() && !IsAcceptedDuel(bot)))
         return false;
 
     bool reactionFound = false;
@@ -628,6 +754,37 @@ void PlayerbotAI::SetActionDuration(Action const* action)
     }
     else
         PlayerbotAIBase::SetActionDuration(action->GetDuration());
+}
+
+void PlayerbotAI::StopAttacking()
+{
+    bot->AttackStop();
+    bot->SetTarget();
+    bot->InterruptNonMeleeSpells(false);
+    aiObjectContext->GetValue<Unit*>("old target")->Set(nullptr);
+    aiObjectContext->GetValue<Unit*>("current target")->Set(nullptr);
+    aiObjectContext->GetValue<ObjectGuid>("pull target")->Set(ObjectGuid::Empty);
+    aiObjectContext->GetValue<ObjectGuid>("pull strategy target")->Set(ObjectGuid::Empty);
+    MotionMaster* motion = bot->GetMotionMaster();
+    if (motion->GetMotionSlotType(MOTION_SLOT_ACTIVE) == CHASE_MOTION_TYPE)
+    {
+        if (motion->GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+            bot->StopMoving();
+        motion->MovementExpiredOnSlot(MOTION_SLOT_ACTIVE, false);
+    }
+    if (Pet* pet = bot->GetPet(); pet && pet->GetVictim())
+        PetFollow();
+}
+
+void PlayerbotAI::SetExternalRegroup(bool active)
+{
+    _externalRegroup.store(active);
+    if (active)
+    {
+        StopAttacking();
+        if (reactionEngine)
+            reactionEngine->ResetReactions();
+    }
 }
 
 // Helper function for UpdateAI to check group membership and handle removal if necessary
@@ -772,6 +929,31 @@ void PlayerbotAI::UpdateAIInternal([[maybe_unused]] uint32 elapsed, bool minimal
         pmo->finish();
 }
 
+void PlayerbotAI::SetCommandGate(std::function<bool(Player*)> gate)
+{
+    if (gate)
+    {
+        chatCommands.clear();
+        if (aiObjectContext)
+            aiObjectContext->ResetChatCommandTriggers();
+        for (auto* engine : engines)
+            if (engine)
+                engine->Init();
+    }
+    std::lock_guard<std::mutex> lock(_commandGateMutex);
+    _commandGate = std::move(gate);
+}
+
+bool PlayerbotAI::CheckCommandGate(Player* issuer)
+{
+    std::function<bool(Player*)> gate;
+    {
+        std::lock_guard<std::mutex> lock(_commandGateMutex);
+        gate = _commandGate;
+    }
+    return !gate || gate(issuer);
+}
+
 void PlayerbotAI::HandleCommands()
 {
     ExternalEventHelper helper(aiObjectContext);
@@ -874,6 +1056,10 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const& text, Player& fr
 
     filtered = chatFilter.Filter(trim((std::string&)filtered));
     if (filtered.empty())
+        return;
+
+    if (!Acore::PlayerbotChatControl::AllowNativeCommand(bot->GetGUID().GetRawValue(), &fromPlayer, text) ||
+        !CheckCommandGate(&fromPlayer))
         return;
 
     if (filtered.substr(0, 6) == "debug ")
@@ -1236,6 +1422,10 @@ void PlayerbotAI::HandleCommand(uint32 type, std::string const text, Player* fro
 
     filtered = chatFilter.Filter(trim(filtered));
     if (filtered.empty())
+        return;
+
+    if (!Acore::PlayerbotChatControl::AllowNativeCommand(bot->GetGUID().GetRawValue(), fromPlayer, text) ||
+        !CheckCommandGate(fromPlayer))
         return;
 
     if (filtered.substr(0, 6) == "debug ")
@@ -1669,6 +1859,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(WorldPacket const& packet)
             p >> guid.ReadAsPacked();
             if (guid != bot->GetGUID())
                 return;
+            SetExternalMount(false);
             CheckMountStateAction::CompleteDismount(bot);
             return;
         }
@@ -1736,7 +1927,7 @@ void PlayerbotAI::ChangeEngine(BotState type)
                 ChangeEngineOnNonCombat();
                 break;
             case BOT_STATE_DEAD:
-                // LOG_DEBUG("playerbots",  "=== {} DEAD ===", bot->GetName().c_str());
+                _enteredDeadEngine = getMSTime();
                 break;
             default:
                 break;
@@ -1744,12 +1935,46 @@ void PlayerbotAI::ChangeEngine(BotState type)
     }
 }
 
+std::optional<Unit*> PlayerbotAI::DungeonAssistTarget() const
+{
+    if (!master || !bot->GetGroup() || bot->GetGroup() != master->GetGroup() || !bot->FindMap() ||
+        !bot->GetMap()->IsDungeon() || !IsRealPlayer(master) || IsAcceptedDuel(bot) || HasManagedCorpseRecovery())
+        return std::nullopt;
+
+    Unit* target = nullptr;
+    if (master->IsAlive() && bot->IsInMap(master) && bot->InSamePhase(master))
+    {
+        target = master->GetVictim();
+        ObjectGuid const lastHit = master->GetLastDamagedTargetGuid();
+        if (master->IsInCombat() && lastHit && (!target || lastHit == master->GetTarget()))
+        {
+            if (Unit* hit = ObjectAccessor::GetUnit(*master, lastHit); hit && master->IsInCombatWith(hit))
+                target = hit;
+        }
+    }
+    if (target && target->IsAlive() && bot->IsValidAttackTarget(target) && bot->InSamePhase(target))
+        return target;
+    return static_cast<Unit*>(nullptr);
+}
+
+bool PlayerbotAI::HasManagedCorpseRecovery() const
+{
+    return _managedCorpseRecovery.load() || Acore::PlayerbotCompanionControl::Owner(bot->GetGUID().GetRawValue());
+}
+
+uint32 PlayerbotAI::GetTimeInDeadEngine() const
+{
+    return getMSTimeDiff(_enteredDeadEngine, getMSTime());
+}
+
 void PlayerbotAI::ChangeEngineOnCombat()
 {
+    SetExternalMount(false);
     if (HasStrategy("wait for attack", BOT_STATE_COMBAT))
         aiObjectContext->GetValue<time_t>("combat start time")->Set(time(nullptr));
 
-    if (HasStrategy("stay", BOT_STATE_COMBAT))
+    _combatStartedInDuel = IsAcceptedDuel(bot);
+    if (!_combatStartedInDuel && HasStrategy("stay", BOT_STATE_COMBAT))
     {
         aiObjectContext->GetValue<PositionInfo>("pos", "stay")
             ->Set(PositionInfo(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId()));
@@ -1761,10 +1986,11 @@ void PlayerbotAI::ChangeEngineOnNonCombat()
     if (HasStrategy("wait for attack", BOT_STATE_COMBAT))
         aiObjectContext->GetValue<time_t>("combat start time")->Set(0);
 
-    if (HasStrategy("stay", BOT_STATE_NON_COMBAT))
+    if (!_combatStartedInDuel && HasStrategy("stay", BOT_STATE_NON_COMBAT))
     {
         aiObjectContext->GetValue<PositionInfo>("pos", "stay")->Reset();
     }
+    _combatStartedInDuel = false;
 }
 
 void PlayerbotAI::DoNextAction(bool min)
@@ -1816,7 +2042,34 @@ void PlayerbotAI::DoNextAction(bool min)
         }
     }
 
+    // Regrouping can take priority even while hostile units are still in combat with the bot.
+    if (isBotAlive && (_externalRegroup.load() || (_externalNonCombatAction.load() &&
+        !bot->IsInCombat() && currentEngine == engines[BOT_STATE_NON_COMBAT])) && !IsAcceptedDuel(bot))
+        return;
+
     bool minimal = !this->AllowActivity();
+
+    if (auto focus = DungeonAssistTarget())
+    {
+        if (bot->GetVictim() && bot->GetVictim() != *focus)
+            bot->AttackStop();
+        if (Pet* pet = bot->GetPet(); pet && pet->GetVictim() && pet->GetVictim() != *focus)
+            PetFollow();
+        if (Spell* repeat = bot->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL);
+            repeat && repeat->m_targets.GetUnitTarget() != *focus)
+            bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL);
+
+        auto* current = aiObjectContext->GetValue<Unit*>("current target");
+        if (*focus && isBotAlive && !bot->HasUnitState(UNIT_STATE_LOST_CONTROL) && bot->IsWithinLOSInMap(*focus) &&
+            (current->Get() != *focus || GetState() == BOT_STATE_NON_COMBAT))
+        {
+            // The assist value may still cache the previous victim on this tick.
+            aiObjectContext->GetValue<Unit*>("dps target")->Reset();
+            DoSpecificAction("dps assist", Event(), true);
+        }
+        else if (current->Get() && current->Get() != *focus)
+            current->Set(nullptr);
+    }
 
     currentEngine->DoNextAction(nullptr, 0, (minimal || min));
 
@@ -1831,7 +2084,7 @@ void PlayerbotAI::DoNextAction(bool min)
     else if (bot->isAFK() && !IsSelfBot(bot))
         bot->ToggleAFK();
 
-    if (master && master->IsInWorld())
+    if (master && master->IsInWorld() && !IsAcceptedDuel(bot))
     {
         float distance = ServerFacade::instance().GetDistance2d(bot, master);
 
@@ -1840,7 +2093,7 @@ void PlayerbotAI::DoNextAction(bool min)
         else
             bot->m_movementInfo.RemoveMovementFlag(MOVEMENTFLAG_WALKING);
 
-        if (master->IsSitState() && nextAICheckDelay < 1000)
+        if (master->IsSitState() && !bot->duel && !bot->IsMounted() && nextAICheckDelay < 1000)
         {
             if (!bot->isMoving() && distance < 10.0f)
                 bot->SetStandState(UNIT_STAND_STATE_SIT);
@@ -3878,6 +4131,12 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget)
     if (!spellInfo)
         return false;
 
+    if (!spellInfo->IsPositive() && (bot->IsValidAttackTarget(target) || spellInfo->IsAffectingArea()))
+    {
+        if (auto focus = DungeonAssistTarget(); focus && (!*focus || (target != bot && target != *focus)))
+            return false;
+    }
+
     Pet* pet = bot->GetPet();
     if (pet && pet->HasSpell(spellId))
     {
@@ -4177,6 +4436,11 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
 
     Pet* pet = bot->GetPet();
     SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId);
+    if (spellInfo && !spellInfo->IsPositive())
+    {
+        if (auto focus = DungeonAssistTarget(); focus && !*focus)
+            return false;
+    }
     if (pet && pet->HasSpell(spellId))
     {
         bool autocast = false;

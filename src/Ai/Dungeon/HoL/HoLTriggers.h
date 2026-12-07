@@ -35,6 +35,9 @@ enum HallsOfLightningIDs
 #define SPELL_BALL_LIGHTNING        DUNGEON_MODE(bot, SPELL_BALL_LIGHTNING_N, SPELL_BALL_LIGHTNING_H)
 #define SPELL_LIGHTNING_NOVA        DUNGEON_MODE(bot, SPELL_LIGHTNING_NOVA_N, SPELL_LIGHTNING_NOVA_H)
 
+bool IsBjarngrimWhirlwindActive(Unit const* boss);
+bool ShouldAvoidBjarngrimWhirlwind(Player* bot, Unit const* boss);
+
 class StormforgedLieutenantTrigger : public Trigger
 {
 public:

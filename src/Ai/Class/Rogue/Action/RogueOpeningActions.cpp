@@ -7,10 +7,12 @@
 #include "RogueOpeningActions.h"
 
 #include "Playerbots.h"
+#include "SpellInfo.h"
 
 bool CanRogueSapTarget(Unit const* target)
 {
-    return target && (!target->IsPlayer() || target->getRace(true) != RACE_UNDEAD_PLAYER);
+    SpellInfo const* sap = sSpellMgr->GetSpellInfo(SPELL_ROGUE_SAP_RANK_1);
+    return target && sap && sap->CheckTargetCreatureType(target);
 }
 
 Value<Unit*>* CastSapAction::GetTargetValue() { return context->GetValue<Unit*>("cc target", getName()); }

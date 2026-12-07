@@ -22,7 +22,6 @@ constexpr uint8 PVP_MAGIC_PRESSURE_HEALTH_PCT = 70;
 constexpr uint8 PVP_LOW_POWER_PCT = 25;
 constexpr uint8 PVP_EXECUTE_HEALTH_PCT = 20;
 constexpr time_t PVP_DUEL_STEALTH_GRACE_SECONDS = 3;
-constexpr uint32 SPELL_ROGUE_SAP_RANK_1 = 6770;
 
 constexpr PvpSituation Situations[] = {
     PvpSituation::DuelPreparation, PvpSituation::DuelStart,            PvpSituation::Opening,
@@ -101,8 +100,8 @@ char const* PvpTriggerName(PvpSituation situation)
 Unit* GetPvpDuelOpponent(PlayerbotAI* botAI)
 {
     Player* bot = botAI->GetBot();
-    if (!sPlayerbotAIConfig.PvpCombatTactics || !bot->IsAlive() || !bot->IsInWorld() || bot->IsBeingTeleported() ||
-        bot->IsInFlight() || bot->GetVehicle() || bot->m_mover != bot || !IsAcceptedDuel(bot))
+    if (!IsAcceptedDuel(bot) || !bot->IsAlive() || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsInFlight() ||
+        bot->GetVehicle() || bot->m_mover != bot)
         return nullptr;
 
     Player* opponent = bot->duel->Opponent;
@@ -199,8 +198,8 @@ bool IsPvpSituationActive(PlayerbotAI* botAI, PvpSituation situation)
         Unit* target = botAI->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
         if (situation == PvpSituation::DuelPreparation)
             return bot->duel->State == DUEL_STATE_COUNTDOWN || (!bot->IsInCombat() && target != opponent);
-        if (bot->getClass() == CLASS_ROGUE && !bot->IsInCombat() && !bot->HasStealthAura() &&
-            bot->duel->State == DUEL_STATE_IN_PROGRESS &&
+        if (sPlayerbotAIConfig.PvpCombatTactics && bot->getClass() == CLASS_ROGUE && !bot->IsInCombat() &&
+            !bot->HasStealthAura() && bot->duel->State == DUEL_STATE_IN_PROGRESS &&
             GameTime::GetGameTime().count() < bot->duel->StartTime + PVP_DUEL_STEALTH_GRACE_SECONDS)
         {
             uint32 stealth = botAI->GetAiObjectContext()->GetValue<uint32>("spell id", "stealth")->Get();

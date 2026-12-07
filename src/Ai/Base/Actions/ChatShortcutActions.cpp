@@ -49,7 +49,7 @@ bool FollowChatShortcutAction::Execute(Event /*event*/)
     if (!master)
         return false;
 
-    // botAI->Reset();
+    FormationValue::For(botAI)->ClearFollowOrder();
     botAI->ChangeStrategy("+follow,-passive,-grind,-move from group", BOT_STATE_NON_COMBAT);
     botAI->ChangeStrategy("-stay,-follow,-passive,-grind,-move from group", BOT_STATE_COMBAT);
     botAI->GetAiObjectContext()->GetValue<GuidVector>("prioritized targets")->Reset();
@@ -119,20 +119,30 @@ bool FollowChatShortcutAction::Execute(Event /*event*/)
 
 bool StayChatShortcutAction::Execute(Event /*event*/)
 {
-    Player* master = GetMaster();
-    if (!master)
+    if (!HoldPosition())
         return false;
-
-    botAI->Reset();
-    botAI->ChangeStrategy("+stay,-passive,-move from group", BOT_STATE_NON_COMBAT);
-    botAI->ChangeStrategy("+stay,-follow,-passive,-move from group", BOT_STATE_COMBAT);
-
-    SetReturnPosition(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
-    SetStayPosition(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
 
     botAI->TellMaster(PlayerbotTextMgr::instance().GetBotTextOrDefault(
         "staying", "Staying", {}));
     return true;
+}
+
+bool StayChatShortcutAction::HoldPosition()
+{
+    if (!GetMaster())
+        return false;
+    FormationValue::For(botAI)->ClearFollowOrder();
+    botAI->Reset();
+    botAI->ChangeStrategy("+stay,-passive,-move from group", BOT_STATE_NON_COMBAT);
+    botAI->ChangeStrategy("+stay,-follow,-passive,-move from group", BOT_STATE_COMBAT);
+    UpdateHoldPosition();
+    return true;
+}
+
+void StayChatShortcutAction::UpdateHoldPosition()
+{
+    SetReturnPosition(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    SetStayPosition(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
 }
 
 bool MoveFromGroupChatShortcutAction::Execute(Event /*event*/)

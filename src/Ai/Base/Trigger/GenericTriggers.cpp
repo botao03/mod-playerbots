@@ -17,6 +17,7 @@
 #include "Playerbots.h"
 #include "PositionValue.h"
 #include "SharedDefines.h"
+#include "StayStrategy.h"
 #include "TargetValue.h"
 #include "TemporarySummon.h"
 #include "ThreatManager.h"
@@ -515,7 +516,7 @@ bool IsBehindTargetTrigger::IsActive()
 
 bool IsNotBehindTargetTrigger::IsActive()
 {
-    if (botAI->HasStrategy("stay", botAI->GetState()))
+    if (StayStrategy::ShouldHoldPosition(botAI))
         return false;
 
     Unit* target = AI_VALUE(Unit*, "current target");
@@ -524,7 +525,7 @@ bool IsNotBehindTargetTrigger::IsActive()
 
 bool IsNotFacingTargetTrigger::IsActive()
 {
-    if (botAI->HasStrategy("stay", botAI->GetState()))
+    if (StayStrategy::ShouldHoldPosition(botAI))
         return false;
 
     return !AI_VALUE2(bool, "facing", "current target");
@@ -632,6 +633,9 @@ bool CollisionTrigger::IsActive() { return AI_VALUE2(bool, "collision", "self ta
 
 bool ReturnToStayPositionTrigger::IsActive()
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     PositionInfo stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (stayPosition.isSet())
     {
@@ -681,6 +685,8 @@ bool MasterMountStateTrigger::IsActive()
         return player->IsMounted() || form == FORM_TRAVEL || form == FORM_FLIGHT || form == FORM_FLIGHT_EPIC;
     };
 
+    if (botAI->HasExternalMount() && bot->IsMounted())
+        return false;
     return isMountedOrTravelForm(master) != isMountedOrTravelForm(bot);
 }
 

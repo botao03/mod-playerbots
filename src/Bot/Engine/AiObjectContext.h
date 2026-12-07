@@ -61,6 +61,7 @@ public:
         return GetValue<T>(name, out.str());
     }
 
+    void ResetChatCommandTriggers();
     std::set<std::string> GetValues();
     std::set<std::string> GetSupportedStrategies();
     std::set<std::string> GetSupportedActions();

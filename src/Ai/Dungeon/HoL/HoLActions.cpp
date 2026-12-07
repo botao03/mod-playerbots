@@ -43,7 +43,8 @@ bool BjarngrimTargetAction::Execute(Event /*event*/)
 bool AvoidWhirlwindAction::Execute(Event /*event*/)
 {
     Unit* boss = AI_VALUE2(Unit*, "find target", "general bjarngrim");
-    if (!boss) { return false; }
+    if (!ShouldAvoidBjarngrimWhirlwind(bot, boss))
+        return false;
 
     float distance = bot->GetExactDist2d(boss->GetPosition());
     float radius = 8.0f;

@@ -73,9 +73,9 @@ Unit* PartyMemberToHeal::Calculate()
     for (GroupReference* gref = group->GetFirstMember(); gref; gref = gref->next())
     {
         Player* player = gref->GetSource();
-        if (player->IsGameMaster())
+        if (!player || player->IsGameMaster())
             continue;
-        if (player && player->IsAlive())
+        if (player->IsAlive())
         {
             float health = player->GetHealthPct();
             if (isRaid || health < sPlayerbotAIConfig.MediumHealth || !IsTargetOfSpellCast(player, predicate))
@@ -132,11 +132,9 @@ Unit* PartyMemberToHeal::Calculate()
 
 bool PartyMemberToHeal::Check(Unit* player)
 {
-    // return player && player != bot && player->GetMapId() == bot->GetMapId() && player->IsInWorld() &&
-    //     ServerFacade::instance().GetDistance2d(bot, player) < (player->IsPlayer() && PlayerbotAI::IsTank((Player*)player) ? 50.0f
-    //     : 40.0f);
-    return player->GetMapId() == bot->GetMapId() && !player->IsCharmed() &&
-           bot->GetDistance2d(player) < sPlayerbotAIConfig.HealDistance * 2 && bot->IsWithinLOSInMap(player);
+    return bot->IsInMap(player) && !player->IsCharmed() &&
+           bot->GetDistance2d(player) < sPlayerbotAIConfig.HealDistance * 2 && bot->IsValidAssistTarget(player) &&
+           bot->IsWithinLOSInMap(player);
 }
 
 Unit* HealerLowMana::Calculate()

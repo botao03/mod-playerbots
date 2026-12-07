@@ -106,7 +106,7 @@ bool FollowAction::Execute(Event /*event*/)
     std::string const target = formation->GetTargetName();
 
     // Transport handling for moving transports only (boats/zeppelins).
-    Player* master = botAI->GetMaster();
+    Player* master = formation->GetAnchor();
     if (master && master->IsInWorld() && bot->IsInWorld() && bot->GetMapId() == master->GetMapId())
     {
         Map* map = master->GetMap();
@@ -261,8 +261,8 @@ bool FollowAction::isUseful()
     Unit* fTarget = nullptr;
     if (!target.empty())
         fTarget = AI_VALUE(Unit*, target);
-    else if (botAI->GetMaster())
-        fTarget = botAI->GetMaster();
+    else if (Player* anchor = formation->GetAnchor())
+        fTarget = anchor;
     else
         fTarget = AI_VALUE(Unit*, "group leader");
 

@@ -7,6 +7,9 @@
 #include "Engine.h"
 #include "Action.h"
 #include "Event.h"
+#include "FollowActions.h"
+#include "PositionAction.h"
+#include "StayActions.h"
 #include "PerfMonitor.h"
 #include "Playerbots.h"
 #include "Queue.h"
@@ -161,6 +164,9 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
     uint32 iterations = 0;
     uint32 iterationsPerTick = queue.Size() * (minimal ? 2 : sPlayerbotAIConfig.IterationsPerTick);
 
+    bool const keepStealth = botAI->HasExternalStealth() && botAI->GetState() == BOT_STATE_NON_COMBAT &&
+        !botAI->GetBot()->IsInCombat() && !botAI->GetBot()->duel &&
+        !(botAI->GetMaster() && botAI->GetMaster()->IsInCombat());
     while (++iterations <= iterationsPerTick)
     {
         basket = queue.Peek();
@@ -176,6 +182,15 @@ bool Engine::DoNextAction(Unit* /*unit*/, uint32 /*depth*/, bool minimal)
         Event event = basket->getEvent();
         ActionNode* actionNode = queue.Pop();  // NOTE: Pop() deletes basket
         Action* action = InitializeAction(actionNode);
+
+        // Preserve movement orders while sneaking. Idle upkeep can cancel Stealth or replace Cat Form.
+        if (keepStealth && action && !event.getOwner() && event.getPacket().GetOpcode() == NULL_OPCODE &&
+            !dynamic_cast<FollowAction*>(action) && !dynamic_cast<StayActionBase*>(action) &&
+            !dynamic_cast<MoveToPositionAction*>(action))
+        {
+            delete actionNode;
+            continue;
+        }
 
         if (!action)
         {

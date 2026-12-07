@@ -12,6 +12,7 @@
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "PlayerbotAIConfig.h"
+#include "PlayerbotCompanionControl.h"
 #include "PlayerbotSecurity.h"
 #include "Playerbots.h"
 #include "PlayerbotWorldThreadProcessor.h"
@@ -47,7 +48,11 @@ public:
         if (population && population->Assignment.Purpose == BotPopulationPurpose::World && !population->Prepared)
             return false;
 
-        if (!botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter))
+        uint64 const companionOwner = Acore::PlayerbotCompanionControl::Owner(bot->GetGUID().GetRawValue());
+        bool const companionInvite = companionOwner && companionOwner == inviter->GetGUID().GetRawValue() &&
+            bot->GetTeamId() == inviter->GetTeamId();
+        if ((companionOwner && !companionInvite) ||
+            (!companionInvite && !botAI->GetSecurity()->CheckLevelFor(PLAYERBOT_SECURITY_INVITE, false, inviter)))
         {
             LOG_INFO("playerbots", "Group invitation declined: bot {} inviter {} (permission check)",
                 bot->GetName(), inviter->GetName());

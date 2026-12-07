@@ -8,6 +8,8 @@
 #include "Arrow.h"
 #include "Event.h"
 #include "Map.h"
+#include "Group.h"
+#include "ObjectAccessor.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
 
@@ -142,6 +144,9 @@ public:
         if (!ValidateTargetContext(master, bot, map))
             return Formation::NullLocation;
 
+        if (UsesDungeonSlots(master))
+            return GetDungeonLocation(*master, *map);
+
         bool const proximityFollow = IsRealPlayer(master);
         float const range = proximityFollow ? PLAYER_FOLLOW_RADIUS / 2.0f : sPlayerbotAIConfig.FollowDistance;
         float const angle = proximityFollow ? master->GetAngle(bot) : GetFollowAngle();
@@ -177,11 +182,76 @@ public:
         return WorldLocation(master->GetMapId(), x, y, z);
     }
 
-    float GetMaxDistance() override { return sPlayerbotAIConfig.FollowDistance + dr; }
-    float GetProximityFollowRadius() override { return IsRealPlayer(GetMaster()) ? PLAYER_FOLLOW_RADIUS : 0.0f; }
+    float GetMaxDistance() override
+    {
+        if (UsesDungeonSlots(GetMaster()))
+            return std::max(0.0f, DUNGEON_SLOT_TOLERANCE - bot->GetObjectSize());
+
+        return sPlayerbotAIConfig.FollowDistance + dr;
+    }
+
+    float GetProximityFollowRadius() override
+    {
+        Player* master = GetMaster();
+        return IsRealPlayer(master) && !UsesDungeonSlots(master) ? PLAYER_FOLLOW_RADIUS : 0.0f;
+    }
 
 private:
     static constexpr float PLAYER_FOLLOW_RADIUS = 8.0f;
+    static constexpr float DUNGEON_FOLLOW_RADIUS = 10.0f;
+    static constexpr float DUNGEON_SLOT_TOLERANCE = 1.0f;
+    static constexpr float DUNGEON_NEAR_SLOT = 3.0f;
+    static constexpr float DUNGEON_FAR_SLOT = 5.0f;
+
+    bool UsesDungeonSlots(Player* master) const
+    {
+        Group const* group = bot->GetGroup();
+        return group && bot->IsAlive() && IsRealPlayer(master) && master->IsAlive() && bot->IsInMap(master) &&
+               bot->GetMap()->IsDungeon() && group == master->GetGroup() && !bot->GetTransport() &&
+               !master->GetTransport() && !bot->GetVehicle() && !master->GetVehicle();
+    }
+
+    WorldLocation GetDungeonLocation(Player const& master, Map const& map) const
+    {
+        uint32 slot = 0;
+        for (Group::MemberSlot const& member : bot->GetGroup()->GetMemberSlots())
+        {
+            if (member.guid == bot->GetGUID())
+                break;
+            if (member.guid != master.GetGUID())
+                ++slot;
+        }
+
+        float const forward = PlayerbotAI::IsRanged(bot, true) ? -DUNGEON_FAR_SLOT : DUNGEON_NEAR_SLOT;
+        uint32 const count = bot->GetGroup()->GetMembersCount() - 1;
+        float const spread = count > 4 ? 6.0f * (float(slot / 2) + 0.5f) / float((count + 1) / 2)
+                                       : 1.5f + 3.0f * (slot / 2);
+        float const lateral = slot % 2 == 0 ? spread : -spread;
+        Position const anchor = master.GetPosition();
+        float const maxSlotRadius = DUNGEON_FOLLOW_RADIUS - DUNGEON_SLOT_TOLERANCE;
+        for (Position const& relative : {Position(forward, lateral), Position(forward * 0.5f, lateral * 0.75f)})
+        {
+            Position destination = anchor;
+            destination.RelocateOffset(relative);
+            if (bot->GetExactDistSq(destination) <= DUNGEON_SLOT_TOLERANCE * DUNGEON_SLOT_TOLERANCE)
+                return WorldLocation(map.GetId(), destination);
+
+            float x = destination.GetPositionX();
+            float y = destination.GetPositionY();
+            float z = destination.GetPositionZ();
+            if (map.CheckCollisionAndGetValidCoords(&master, anchor.GetPositionX(), anchor.GetPositionY(),
+                                                    anchor.GetPositionZ(), x, y, z) &&
+                anchor.GetExactDistSq(x, y, z) <= maxSlotRadius * maxSlotRadius &&
+                destination.GetExactDist2d(x, y) < DUNGEON_SLOT_TOLERANCE / 2.0f)
+                return WorldLocation(map.GetId(), x, y, z);
+        }
+
+        if (bot->GetExactDistSq(master) > DUNGEON_FOLLOW_RADIUS * DUNGEON_FOLLOW_RADIUS)
+            return WorldLocation(map.GetId(), anchor);
+
+        return Formation::NullLocation;
+    }
+
     time_t lastChangeTime;
     float dx = 0.f;
     float dy = 0.f;
@@ -507,6 +577,62 @@ float Formation::GetFollowAngle()
     float start = (master ? master->GetOrientation() : 0.0f);
     return start + (0.125f + 1.75f * index / total + (total == 2 ? 0.125f : 0.0f)) * M_PI;
 }
+
+class OrderedFollowFormation final : public Formation
+{
+public:
+    OrderedFollowFormation(PlayerbotAI* ai, Player* player, float distance)
+        : Formation(ai, "ordered follow"), _player(player->GetGUID()),
+          _distance(distance), _angle(player->GetAngle(bot) - player->GetOrientation()) {}
+
+    bool Valid() const
+    {
+        Group* group = bot->GetGroup();
+        if (!group)
+            return false;
+        Player* master = botAI->GetMaster();
+        return master && master->GetGUID() == _player && master->GetGroup() == group;
+    }
+
+    Player* GetAnchor() override { return ObjectAccessor::FindPlayer(_player); }
+
+    WorldLocation GetLocation() override
+    {
+        Player* player = GetAnchor();
+        if (!player || !bot->IsInMap(player) || !bot->InSamePhase(player))
+            return NullLocation;
+        Position const slot = player->GetFirstCollisionPosition(_distance, _angle);
+        if (player->GetExactDist2d(slot) < 0.1f)
+            return NullLocation;
+        return WorldLocation(player->GetMapId(), slot);
+    }
+
+    float GetMaxDistance() override { return 1.0f; }
+
+private:
+    ObjectGuid _player;
+    float _distance;
+    float _angle;
+};
+
+FormationValue* FormationValue::For(PlayerbotAI* ai)
+{
+    return static_cast<FormationValue*>(ai->GetAiObjectContext()->GetValue<Formation*>("formation"));
+}
+
+Formation* FormationValue::Get()
+{
+    if (_order && !_order->Valid())
+        ClearFollowOrder();
+    return _order ? _order.get() : value;
+}
+
+void FormationValue::FollowAtDistance(Player* player, float distance)
+{
+    _order = std::make_unique<OrderedFollowFormation>(botAI, player, distance);
+}
+
+void FormationValue::ClearFollowOrder() { _order.reset(); }
 
 FormationValue::FormationValue(PlayerbotAI* botAI)
     : ManualSetValue<Formation*>(botAI, new ChaosFormation(botAI), "formation")

@@ -38,6 +38,8 @@ public:
 
     bool Execute(Event event) override;
     bool isUsefulWithoutControl() override { return true; }
+    bool HoldPosition();
+    void UpdateHoldPosition();
 };
 
 class MoveFromGroupChatShortcutAction : public Action

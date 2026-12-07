@@ -9,38 +9,25 @@
 #include "PlayerbotAIConfig.h"
 #include "Playerbots.h"
 #include "ServerFacade.h"
+#include "StayStrategy.h"
 
 bool ReachTargetAction::Execute(Event /*event*/) { return ReachCombatTo(AI_VALUE(Unit*, GetTargetName()), distance); }
 
 bool ReachTargetAction::isUseful()
 {
-    // do not move while staying
-    if (botAI->HasStrategy("stay", botAI->GetState()))
-    {
+    if (StayStrategy::ShouldHoldPosition(botAI) || bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
         return false;
-    }
 
-    // do not move while casting
-    if (bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL) != nullptr)
-    {
-        return false;
-    }
     Unit* target = GetTarget();
-    // float dis = distance + CONTACT_DISTANCE;
-    return target &&
-           !bot->IsWithinCombatRange(target, distance);  // ServerFacade::instance().IsDistanceGreaterThan(AI_VALUE2(float,
-                                                         // "distance", GetTargetName()), distance);
+    return target && !bot->IsWithinCombatRange(target, distance);
 }
 
 std::string const ReachTargetAction::GetTargetName() { return "current target"; }
 
 bool CastReachTargetSpellAction::isUseful()
 {
-    // do not move while staying
-    if (botAI->HasStrategy("stay", botAI->GetState()))
-    {
+    if (StayStrategy::ShouldHoldPosition(botAI))
         return false;
-    }
 
     return ServerFacade::instance().IsDistanceGreaterThan(AI_VALUE2(float, "distance", "current target"),
                                                 (distance + sPlayerbotAIConfig.ContactDistance));

@@ -13,6 +13,9 @@
 
 Unit* GrindTargetValue::Calculate()
 {
+    if (auto focus = botAI->DungeonAssistTarget())
+        return *focus;
+
     uint32 memberCount = 1;
     Group* group = bot->GetGroup();
     if (group)

@@ -43,6 +43,9 @@ bool StayAction::Execute(Event /*event*/) { return Stay(); }
 
 bool StayAction::isUseful()
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     // Check if the bots is in stay position
     PositionInfo stayPosition = AI_VALUE(PositionMap&, "position")["stay"];
     if (stayPosition.isSet())
@@ -63,11 +66,14 @@ bool StayAction::isUseful()
 
 bool SitAction::Execute(Event /*event*/)
 {
-    if (bot->isMoving())
+    if (bot->duel || bot->IsMounted() || bot->isMoving())
         return false;
 
     bot->SetStandState(UNIT_STAND_STATE_SIT);
     return true;
 }
 
-bool SitAction::isUseful() { return !AI_VALUE2(bool, "moving", "self target"); }
+bool SitAction::isUseful()
+{
+    return !bot->duel && !bot->IsMounted() && !AI_VALUE2(bool, "moving", "self target");
+}

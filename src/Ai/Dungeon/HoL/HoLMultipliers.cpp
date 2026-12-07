@@ -18,7 +18,7 @@ float BjarngrimMultiplier::GetValue(Action* action)
     Unit* boss = AI_VALUE2(Unit*, "find target", "general bjarngrim");
     if (!boss || PlayerbotAI::IsHeal(bot)) { return 1.0f; }
 
-    if (boss->HasUnitState(UNIT_STATE_CASTING) && boss->FindCurrentSpellBySpellId(SPELL_WHIRLWIND_BJARNGRIM))
+    if (IsBjarngrimWhirlwindActive(boss))
     {
         if (dynamic_cast<MovementAction*>(action) && !dynamic_cast<AvoidWhirlwindAction*>(action))
         {

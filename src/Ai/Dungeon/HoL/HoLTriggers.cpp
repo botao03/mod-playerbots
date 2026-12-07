@@ -10,7 +10,8 @@
 
 bool StormforgedLieutenantTrigger::IsActive()
 {
-    if (!PlayerbotAI::IsDps(bot)) { return false; }
+    if (PlayerbotAI::IsTank(bot) || !PlayerbotAI::IsDps(bot))
+        return false;
 
     // Target is not findable from threat table using AI_VALUE2(),
     // therefore need to search manually for the unit name
@@ -28,12 +29,24 @@ bool StormforgedLieutenantTrigger::IsActive()
     return false;
 }
 
+bool IsBjarngrimWhirlwindActive(Unit const* boss)
+{
+    return boss && boss->IsInCombat() && boss->HasUnitState(UNIT_STATE_CASTING) &&
+           boss->FindCurrentSpellBySpellId(SPELL_WHIRLWIND_BJARNGRIM);
+}
+
+bool ShouldAvoidBjarngrimWhirlwind(Player* bot, Unit const* boss)
+{
+    if (!IsBjarngrimWhirlwindActive(boss))
+        return false;
+
+    return boss->GetVictim() != bot || !PlayerbotAI::IsTank(bot) ||
+           bot->GetHealthPct() < sPlayerbotAIConfig.CriticalHealth;
+}
+
 bool BjarngrimWhirlwindTrigger::IsActive()
 {
-    Unit* boss = AI_VALUE2(Unit*, "find target", "general bjarngrim");
-    if (!boss) { return false; }
-
-    return boss->HasUnitState(UNIT_STATE_CASTING) && boss->FindCurrentSpellBySpellId(SPELL_WHIRLWIND_BJARNGRIM);
+    return ShouldAvoidBjarngrimWhirlwind(bot, AI_VALUE2(Unit*, "find target", "general bjarngrim"));
 }
 
 bool VolkhanTrigger::IsActive()

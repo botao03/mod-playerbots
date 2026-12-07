@@ -8,6 +8,7 @@
 #include "MovementActions.h"
 #include "GroupTeleportFollow.h"
 #include "Corpse.h"
+#include "Creature.h"
 #include "Event.h"
 #include "FleeManager.h"
 #include "GameObject.h"
@@ -36,6 +37,7 @@
 #include "Vehicle.h"
 #include "WaypointMovementGenerator.h"
 #include "G3D/Vector3.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -2273,6 +2275,9 @@ bool CombatFormationMoveAction::isUseful()
 
 bool CombatFormationMoveAction::Execute(Event /*event*/)
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     float dis = AI_VALUE(float, "disperse distance");
     if (dis <= 0.0f || (!bot->IsInCombat() && botAI->HasStrategy("stay", BotState::BOT_STATE_NON_COMBAT)) ||
         (bot->IsInCombat() && botAI->HasStrategy("stay", BotState::BOT_STATE_COMBAT)))
@@ -2368,13 +2373,8 @@ float CombatFormationMoveAction::AverageGroupAngle(Unit* from, bool ranged, bool
 
 Position CombatFormationMoveAction::GetNearestPosition(std::vector<Position> const& positions)
 {
-    Position result;
-    for (Position const& pos : positions)
-    {
-        if (bot->GetExactDist(pos) < bot->GetExactDist(result))
-            result = pos;
-    }
-    return result;
+    auto distanceSquared = [this](Position const& position) { return bot->GetExactDistSq(position); };
+    return *std::ranges::min_element(positions, {}, distanceSquared);
 }
 
 Player* CombatFormationMoveAction::NearestGroupMember(float dis)
@@ -2404,8 +2404,10 @@ Player* CombatFormationMoveAction::NearestGroupMember(float dis)
 
 bool TankFaceAction::Execute(Event /*event*/)
 {
+    static constexpr uint32 DUNGEON_BOSS_FACE_INTERVAL = 5 * IN_MILLISECONDS;
+
     Unit* target = AI_VALUE(Unit*, "current target");
-    if (!target)
+    if (!target || IsAcceptedDuel(bot))
         return false;
 
     if (!bot->GetGroup())
@@ -2417,6 +2419,13 @@ bool TankFaceAction::Execute(Event /*event*/)
     if (!AI_VALUE2(bool, "has aggro", "current target"))
         return false;
 
+    Creature const* creature = target->ToCreature();
+    bool const dungeonBoss =
+        bot->GetMap()->IsNonRaidDungeon() && creature && (creature->IsDungeonBoss() || creature->isWorldBoss());
+    if (dungeonBoss &&
+        (bot->isMoving() || (lastMoveTimer && GetMSTimeDiffToNow(lastMoveTimer) < DUNGEON_BOSS_FACE_INTERVAL)))
+        return false;
+
     float averageAngle = AverageGroupAngle(target, true);
 
     if (averageAngle == 0.0f)
@@ -2426,7 +2435,7 @@ bool TankFaceAction::Execute(Event /*event*/)
     if (deltaAngle > M_PI)
         deltaAngle -= 2.0f * M_PI;  // -PI..PI
 
-    float tolerable = M_PI_2;
+    float const tolerable = dungeonBoss ? ANGLE_45_DEG : ANGLE_90_DEG;
 
     if (fabs(deltaAngle) > tolerable)
         return false;
@@ -2467,8 +2476,12 @@ bool TankFaceAction::Execute(Event /*event*/)
     if (availablePos.empty())
         return false;
     Position nearest = GetNearestPosition(availablePos);
-    return MoveTo(bot->GetMapId(), nearest.GetPositionX(), nearest.GetPositionY(), nearest.GetPositionZ(), false, false,
-                  false, true, MovementPriority::MOVEMENT_COMBAT);
+    if (!MoveTo(bot->GetMapId(), nearest.GetPositionX(), nearest.GetPositionY(), nearest.GetPositionZ(), false, false,
+                false, true, MovementPriority::MOVEMENT_COMBAT))
+        return false;
+
+    lastMoveTimer = getMSTime();
+    return true;
 }
 
 bool RearFlankAction::isUseful()
@@ -2602,7 +2615,7 @@ bool DisperseSetAction::Execute(Event event)
     return true;
 }
 
-bool RunAwayAction::Execute(Event /*event*/) { return Flee(AI_VALUE(Unit*, "group leader")); }
+bool RunAwayAction::Execute(Event /*event*/) { return !IsAcceptedDuel(bot) && Flee(AI_VALUE(Unit*, "group leader")); }
 
 bool MoveToLootAction::Execute(Event /*event*/)
 {
@@ -2777,6 +2790,9 @@ bool RotateAroundTheCenterPointAction::Execute(Event /*event*/)
 
 bool MoveFromGroupAction::Execute(Event event)
 {
+    if (IsAcceptedDuel(bot))
+        return false;
+
     float distance = atoi(event.getParam().c_str());
     if (!distance)
         distance = 20.0f;  // flee distance from config is too small for this

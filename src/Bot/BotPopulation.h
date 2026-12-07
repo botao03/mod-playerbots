@@ -31,6 +31,7 @@ struct BotPopulationAssignment
     uint32 Queue = 0;
     uint32 Bracket = 0;
     TeamId Team = TEAM_NEUTRAL;
+    TeamId WorldTerritory = TEAM_NEUTRAL;
     ObjectGuid Owner;
     uint32 Level = 1;
     uint8 Role = 0;

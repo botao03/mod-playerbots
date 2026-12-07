@@ -170,6 +170,14 @@ bool AutoReleaseSpiritAction::HandleBattlegroundSpiritHealer()
 
 bool AutoReleaseSpiritAction::ShouldAutoRelease() const
 {
+    if (botAI->HasManagedCorpseRecovery())
+    {
+        constexpr uint32 rescueWait = 30 * IN_MILLISECONDS;
+        constexpr uint32 pendingResurrectionWait = 60 * IN_MILLISECONDS;
+        uint32 const wait = bot->isResurrectRequested() ? pendingResurrectionWait : rescueWait;
+        return !bot->HasPreventResurectionAura() && botAI->GetTimeInDeadEngine() >= wait;
+    }
+
     if (!bot->GetGroup())
         return true;
 

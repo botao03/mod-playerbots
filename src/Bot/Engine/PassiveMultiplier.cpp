@@ -6,6 +6,7 @@
 
 #include "PassiveMultiplier.h"
 #include "Action.h"
+#include "Playerbots.h"
 
 std::vector<std::string> PassiveMultiplier::allowedActions;
 std::vector<std::string> PassiveMultiplier::allowedParts;
@@ -32,7 +33,7 @@ PassiveMultiplier::PassiveMultiplier(PlayerbotAI* botAI) : Multiplier(botAI, "pa
 
 float PassiveMultiplier::GetValue(Action* action)
 {
-    if (!action)
+    if (!action || IsAcceptedDuel(bot))
         return 1.0f;
 
     std::string const name = action->getName();

@@ -107,6 +107,9 @@ public:
 
 Unit* TankTargetValue::Calculate()
 {
+    if (auto focus = botAI->DungeonAssistTarget())
+        return *focus;
+
     GuidSet const exclusions = GatherStrategyTargetExclusions(botAI, TargetValueExclusionType::TankTarget);
     std::string const rti = botAI->GetAiObjectContext()->GetValue<std::string>("rti")->Get();
     Unit* rtiTarget = RtiTargetValue::Calculate();

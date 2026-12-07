@@ -51,6 +51,6 @@ bool AcceptDuelAction::Execute(Event event)
         WorldPacket cancelMount;
         bot->GetSession()->HandleCancelMountAuraOpcode(cancelMount);
     }
-    botAI->ResetStrategies();
+    botAI->ReInitCurrentEngine();
     return true;
 }

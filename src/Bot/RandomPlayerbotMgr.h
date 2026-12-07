@@ -254,6 +254,7 @@ private:
     };
     std::map<ObjectGuid, PopulationPresence> _populationOutdoorPresence;
     std::map<ObjectGuid, uint32> _populationNearbyCounts;
+    std::map<std::pair<uint32, uint32>, std::vector<bool>> _populationNeutralAllianceSlots;
     uint32 _populationNextActivityOperation = 0;
     uint32 _populationNextOperation = 0;
     uint32 _populationNextRetirement = 0;

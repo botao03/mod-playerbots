@@ -272,6 +272,9 @@ protected:
 
 Unit* DpsTargetValue::Calculate()
 {
+    if (auto focus = botAI->DungeonAssistTarget())
+        return *focus;
+
     if (sPlayerbotAIConfig.CoordinatedBattlegrounds && bot->InBattleground() && !bot->InArena() && !bot->GetVehicle())
     {
         Unit* target = botAI->GetUnit(AI_VALUE(ObjectGuid, "bg focus target"));
@@ -329,6 +332,9 @@ protected:
 
 Unit* DpsAoeTargetValue::Calculate()
 {
+    if (auto focus = botAI->DungeonAssistTarget())
+        return *focus;
+
     if (sPlayerbotAIConfig.CoordinatedBattlegrounds && bot->InBattleground() && !bot->InArena() && !bot->GetVehicle())
     {
         Unit* target = botAI->GetUnit(AI_VALUE(ObjectGuid, "bg focus target"));

@@ -27,6 +27,7 @@ class TellRpgStatusAction : public NewRpgBaseAction
 public:
     TellRpgStatusAction(PlayerbotAI* botAI) : NewRpgBaseAction(botAI, "rpg status") {}
 
+    bool isUseful() override { return MovementAction::isUseful(); }
     bool Execute(Event event) override;
 
 private:

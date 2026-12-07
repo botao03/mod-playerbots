@@ -44,14 +44,12 @@ void DuelStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 
     triggers.push_back(
         new TriggerNode("duel requested", { NextAction("accept duel", relevance) }));
+    float const attackPriority = sPlayerbotAIConfig.PvpCombatTactics ? ACTION_HIGH + 5 : 70.0f;
+    triggers.push_back(
+        new TriggerNode(PvpTriggerName(PvpSituation::DuelStart), {NextAction("attack duel opponent", attackPriority)}));
     if (!sPlayerbotAIConfig.PvpCombatTactics)
-    {
-        triggers.push_back(new TriggerNode("no attackers", {NextAction("attack duel opponent", 70.0f)}));
         return;
-    }
 
-    triggers.push_back(new TriggerNode(PvpTriggerName(PvpSituation::DuelStart),
-                                       {NextAction("attack duel opponent", ACTION_HIGH + 5)}));
     triggers.push_back(new TriggerNode(PvpTriggerName(PvpSituation::DuelPreparation),
                                        {NextAction("prepare pvp duel", ACTION_EMERGENCY)}));
     auto prepare = [&](char const* spell, float priority = ACTION_HIGH)

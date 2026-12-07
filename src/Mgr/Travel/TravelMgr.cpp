@@ -4663,14 +4663,92 @@ bool TravelMgr::IsPopulationLocationSafe(WorldLocation const& location, uint32 f
     return true;
 }
 
+namespace
+{
+constexpr uint32 AREA_ACHERUS_THE_EBON_HOLD = 4281;
+constexpr uint32 AREA_RUINS_OF_THE_SCARLET_ENCLAVE = 4546;
+constexpr uint32 CAMP_SERVICES = UNIT_NPC_FLAG_INNKEEPER | UNIT_NPC_FLAG_FLIGHTMASTER | UNIT_NPC_FLAG_BANKER;
+
+bool IsRandomBotSpawnArea(AreaTableEntry const* area)
+{
+    return area && !(area->flags & (AREA_FLAG_ARENA | AREA_FLAG_WINTERGRASP)) &&
+        area->ID != AREA_ACHERUS_THE_EBON_HOLD && area->ID != AREA_PLAGUELANDS_THE_SCARLET_ENCLAVE &&
+        area->ID != AREA_RUINS_OF_THE_SCARLET_ENCLAVE;
+}
+
+std::optional<TeamId> GetAreaSpawnTeam(AreaTableEntry const& area)
+{
+    if (area.team == AREATEAM_ALLY)
+        return TEAM_ALLIANCE;
+    if (area.team == AREATEAM_HORDE)
+        return TEAM_HORDE;
+    uint32 const restFlags = area.flags & (AREA_FLAG_REST_ZONE_ALLIANCE | AREA_FLAG_REST_ZONE_HORDE);
+    if (restFlags == AREA_FLAG_REST_ZONE_ALLIANCE)
+        return TEAM_ALLIANCE;
+    if (restFlags == AREA_FLAG_REST_ZONE_HORDE)
+        return TEAM_HORDE;
+    if (area.team == AREATEAM_ANY)
+        return TEAM_NEUTRAL;
+    return std::nullopt;
+}
+
+std::optional<TeamId> GetCampServiceTeam(FactionTemplateEntry const& faction)
+{
+    uint32 const factionGroup = faction.ourMask & (FACTION_MASK_ALLIANCE | FACTION_MASK_HORDE);
+    if (factionGroup == FACTION_MASK_ALLIANCE)
+        return TEAM_ALLIANCE;
+    if (factionGroup == FACTION_MASK_HORDE)
+        return TEAM_HORDE;
+    if (faction.IsHostileToPlayers() || (faction.IsHostileToAlliancePlayers() && faction.IsHostileToHordePlayers()))
+        return std::nullopt;
+    if (faction.IsHostileToAlliancePlayers())
+        return TEAM_HORDE;
+    if (faction.IsHostileToHordePlayers())
+        return TEAM_ALLIANCE;
+    return TEAM_NEUTRAL;
+}
+}
+
+std::optional<TeamId> TravelMgr::GetRandomBotSpawnTeam(uint32 mapId, uint32 zoneId, uint32 areaId) const
+{
+    MapEntry const* map = sMapStore.LookupEntry(mapId);
+    AreaTableEntry const* zone = sAreaTableStore.LookupEntry(zoneId);
+    AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId);
+    if (!map || map->Instanceable() || mapId == MAP_EBON_HOLD || !IsRandomBotSpawnArea(zone) ||
+        !IsRandomBotSpawnArea(area))
+        return std::nullopt;
+
+    if (auto team = GetAreaSpawnTeam(*area))
+        return team;
+    if (auto camp = _randomBotCampTeams.find(areaId); camp != _randomBotCampTeams.end())
+    {
+        uint8 const teams = camp->second.Services ? camp->second.Services : camp->second.Guards;
+        if (teams == (1u << TEAM_ALLIANCE))
+            return TEAM_ALLIANCE;
+        if (teams == (1u << TEAM_HORDE))
+            return TEAM_HORDE;
+        return TEAM_NEUTRAL;
+    }
+    return GetAreaSpawnTeam(*zone).value_or(TEAM_NEUTRAL);
+}
+
 void TravelMgr::PrepareDestinationCache()
 {
     populationLocations.clear();
     populationThreats.clear();
+    _randomBotCampTeams.clear();
     uint32 maxLevel = sWorld->getIntConfig(CONFIG_MAX_PLAYER_LEVEL);
     uint32 flightMastersCount = 0;
     uint32 innkeepersCount = 0;
     uint32 bankerCount = 0;
+    struct PopulationAnchor
+    {
+        WorldLocation Location;
+        uint32 Zone;
+        uint32 Area;
+        uint32 Faction;
+    };
+    std::vector<PopulationAnchor> populationAnchors;
 
     LOG_INFO("playerbots", "Preparing destination caches for {} levels...", maxLevel);
     // Temporary map to group creatures by entry and area
@@ -4704,6 +4782,19 @@ void TravelMgr::PrepareDestinationCache()
 
         uint32 areaId = area->zone ? area->zone : area->ID;
 
+        bool const campService = (creatureTemplate->npcflag & CAMP_SERVICES) && creatureData.movementType == 0;
+        bool const campGuard = (creatureTemplate->flags_extra & CREATURE_FLAG_EXTRA_GUARD) != 0;
+        if (area->zone && !map->Instanceable() && (creatureData.phaseMask & PHASEMASK_NORMAL) &&
+            !creatureData.poolId && (campService || campGuard))
+        {
+            if (FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(creatureTemplate->faction))
+                if (auto team = GetCampServiceTeam(*faction))
+                {
+                    CampTeams& camp = _randomBotCampTeams[area->ID];
+                    (campService ? camp.Services : camp.Guards) |= 1u << *team;
+                }
+        }
+
         if (sPlayerbotAIConfig.PopulationEnabled && (creatureData.phaseMask & PHASEMASK_NORMAL))
             populationThreats[{mapId, static_cast<int32>(std::floor(x / 100.0f)),
                 static_cast<int32>(std::floor(y / 100.0f))}].push_back({WorldLocation(mapId, x, y, z),
@@ -4717,7 +4808,7 @@ void TravelMgr::PrepareDestinationCache()
             (FindCapitalByZone(areaId)
                 ? (creatureTemplate->npcflag & SAFE_SERVICES) && creatureData.movementType == 0
                 : creatureTemplate->Movement.IsGroundAllowed()))
-            populationLocations[{mapId, areaId}].push_back({WorldLocation(mapId, x, y, z, orient),
+            populationAnchors.push_back({WorldLocation(mapId, x, y, z, orient), areaId, area->ID,
                 creatureTemplate->faction});
 
         // CREATURES
@@ -4853,6 +4944,13 @@ void TravelMgr::PrepareDestinationCache()
             }
             bankerCount++;
         }
+    }
+
+    for (auto const& anchor : populationAnchors)
+    {
+        uint32 const mapId = anchor.Location.GetMapId();
+        if (auto territory = GetRandomBotSpawnTeam(mapId, anchor.Zone, anchor.Area))
+            populationLocations[{mapId, anchor.Zone, *territory}].push_back({anchor.Location, anchor.Faction});
     }
 
     // Process temporary caches

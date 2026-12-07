@@ -11,6 +11,9 @@
 
 Unit* AggressiveTargetValue::Calculate()
 {
+    if (auto focus = botAI->DungeonAssistTarget())
+        return *focus;
+
     Player* master = GetMaster();
 
     if (master && (master == bot || master->GetMapId() != bot->GetMapId() || master->IsBeingTeleported() ||

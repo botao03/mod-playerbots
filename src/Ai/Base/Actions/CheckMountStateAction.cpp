@@ -537,7 +537,7 @@ bool CheckMountStateAction::ShouldDismountForMaster(Player* master) const
     bool isMasterMounted = master->IsMounted() || (masterInShapeshiftForm == FORM_FLIGHT ||
                                                    masterInShapeshiftForm == FORM_FLIGHT_EPIC ||
                                                    masterInShapeshiftForm == FORM_TRAVEL);
-    return !isMasterMounted && bot->IsMounted();
+    return !isMasterMounted && bot->IsMounted() && !botAI->HasExternalMount();
 }
 
 static bool BotCanUseFlyingMount(Player const* bot)

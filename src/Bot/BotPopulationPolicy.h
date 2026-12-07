@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -84,17 +85,19 @@ inline std::vector<PopulationZoneDemand> PlanWorldPopulation(std::vector<Populat
     return zones;
 }
 
-inline std::pair<uint32_t, uint32_t> SplitWorldPopulationByFaction(uint32_t bots,
-    uint32_t alliancePlayers, uint32_t hordePlayers)
+template <class RollAlliance>
+std::pair<uint32_t, uint32_t> SplitNeutralWorldPopulation(uint32_t slots, std::size_t& nextSlot,
+    std::vector<bool>& allianceSlots, RollAlliance rollAlliance)
 {
-    uint64_t const players = uint64_t(alliancePlayers) + hordePlayers;
-    if (!bots || !players)
-        return {0, 0};
-
-    uint32_t allianceBots = uint32_t((uint64_t(bots) * alliancePlayers + players / 2) / players);
-    if (bots >= 2 && alliancePlayers && hordePlayers)
-        allianceBots = std::clamp(allianceBots, 1u, bots - 1);
-    return {allianceBots, bots - allianceBots};
+    uint32_t allianceBots = 0;
+    for (uint32_t slot = 0; slot < slots; ++slot, ++nextSlot)
+    {
+        if (nextSlot == allianceSlots.size())
+            allianceSlots.push_back(rollAlliance());
+        if (allianceSlots[nextSlot])
+            ++allianceBots;
+    }
+    return {allianceBots, slots - allianceBots};
 }
 
 inline bool ReserveArenaTeamSlots(uint32_t requested, uint32_t size, uint32_t& reserved)

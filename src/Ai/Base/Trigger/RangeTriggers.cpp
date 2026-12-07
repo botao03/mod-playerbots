@@ -56,39 +56,9 @@ bool EnemyTooCloseForAutoShotTrigger::IsActive()
     if (!target)
         return false;
 
-    // hunter move away after casting immolation/explosive trap
-    bool trapToCast = bot->getClass() == CLASS_HUNTER;
-    uint32 spellId = AI_VALUE2(uint32, "spell id", "immolation trap");
-    if (!spellId)
-        trapToCast = false;
-
-    if (spellId && bot->HasSpellCooldown(spellId))
-        trapToCast = false;
-
-    return !trapToCast && (target->GetVictim() != bot || target->isFrozen() || target->HasRootAura()) &&
-           bot->IsWithinMeleeRange(target);
-
-    // if (target->GetTarget() == bot->GetGUID() && !bot->GetGroup() && !target->HasUnitState(UNIT_STATE_ROOT) &&
-    // GetSpeedInMotion(target) > GetSpeedInMotion(bot) * 0.65f)
-    //     return false;
-
-    // bool isBoss = false;
-    // bool isRaid = false;
-    // float combatReach = bot->GetCombatReach() + target->GetCombatReach();
-    // float targetDistance = ServerFacade::instance().GetDistance2d(bot, target) + combatReach;
-    // if (target->IsCreature())
-    // {
-    //     Creature* creature = botAI->GetCreature(target->GetGUID());
-    //     if (creature)
-    //     {
-    //         isBoss = creature->isWorldBoss();
-    //     }
-    // }
-
-    // if (bot->GetMap() && bot->GetMap()->IsRaid())
-    //     isRaid = true;
-
-    // return ServerFacade::instance().IsDistanceLessOrEqualThan(targetDistance, 5.0f);
+    return bot->IsWithinMeleeRange(target) &&
+           ((IsAcceptedDuel(bot) && bot->duel->Opponent == target) || target->GetVictim() != bot ||
+            target->isFrozen() || target->HasRootAura());
 }
 
 bool EnemyTooCloseForShootTrigger::IsActive()

@@ -32,11 +32,11 @@ uint8 AoeHealValue::Calculate()
         if (!player || !player->IsAlive())
             continue;
 
-        if (player->GetDistance(bot) >= sPlayerbotAIConfig.SightDistance)
+        if (!bot->IsInMap(player) || player->GetDistance(bot) >= sPlayerbotAIConfig.SightDistance)
             continue;
 
         float percent = (static_cast<float>(player->GetHealth()) / player->GetMaxHealth()) * 100;
-        if (percent <= range)
+        if (percent <= range && bot->IsValidAssistTarget(player))
             ++count;
     }
 

@@ -16,6 +16,7 @@ class StayStrategy : public Strategy
 public:
     StayStrategy(PlayerbotAI* botAI) : Strategy(botAI) {}
 
+    static bool ShouldHoldPosition(PlayerbotAI* botAI);
     std::string const getName() override { return "stay"; }
     void InitTriggers(std::vector<TriggerNode*>& triggers) override;
     std::vector<NextAction> getDefaultActions() override;

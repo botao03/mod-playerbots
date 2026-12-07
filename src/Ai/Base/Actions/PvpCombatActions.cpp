@@ -15,7 +15,6 @@
 #include "Opcodes.h"
 #include "Pet.h"
 #include "Playerbots.h"
-#include "RacialSpells.h"
 #include "RogueActions.h"
 #include "RogueOpeningActions.h"
 #include "Spell.h"
@@ -117,8 +116,11 @@ bool CheckCast(Unit* caster, SpellInfo const* info, Unit* target, Item* item = n
 
 bool PreparePvpDuelAction::isUseful()
 {
-    return IsPvpSituationActive(botAI, PvpSituation::DuelPreparation) &&
-           (bot->isMoving() || bot->IsMounted() || bot->GetVictim() || !bot->IsStandState());
+    if (!GetPvpDuelOpponent(botAI))
+        return false;
+
+    return bot->IsMounted() ||
+           (bot->duel->State == DUEL_STATE_COUNTDOWN && (bot->isMoving() || bot->GetVictim() || !bot->IsStandState()));
 }
 
 bool PreparePvpDuelAction::Execute(Event /*event*/)
@@ -298,10 +300,6 @@ bool PvpSpellAction::isPossible()
     uint32 spellId = AI_VALUE2(uint32, "spell id", spell);
     SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId);
     if (!info || info->IsPassive())
-        return false;
-
-    if (spellId == Acore::Racials::Stoneform && sSpellMgr->GetSpellInfo(Acore::Racials::StoneformImmunity) &&
-        bot->HasAura(Acore::Racials::Stoneform))
         return false;
 
     Unit* caster = bot;

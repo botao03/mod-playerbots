@@ -5,6 +5,7 @@
  */
 
 #include "AiObjectContext.h"
+#include "ChatCommandTrigger.h"
 #include "DKAiObjectContext.h"
 #include "DruidAiObjectContext.h"
 #include "Helpers.h"
@@ -128,6 +129,13 @@ Action* AiObjectContext::GetAction(std::string const name) { return actionContex
 UntypedValue* AiObjectContext::GetUntypedValue(std::string const name)
 {
     return valueContexts.GetContextObject(name, botAI);
+}
+
+void AiObjectContext::ResetChatCommandTriggers()
+{
+    for (auto const& name : triggerContexts.GetCreated())
+        if (auto* trigger = dynamic_cast<ChatCommandTrigger*>(GetTrigger(name)))
+            trigger->Reset();
 }
 
 std::set<std::string> AiObjectContext::GetValues() { return valueContexts.GetCreated(); }

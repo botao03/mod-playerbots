@@ -14,6 +14,7 @@
 #include "GossipDef.h"
 #include "GridTerrainData.h"
 #include "IVMapMgr.h"
+#include "Map.h"
 #include "NewRpgInfo.h"
 #include "NewRpgStrategy.h"
 #include "Object.h"
@@ -38,6 +39,12 @@
 #include "Timer.h"
 #include "TravelMgr.h"
 #include "G3D/Vector2.h"
+
+bool NewRpgBaseAction::isUseful()
+{
+    Map const* map = bot->FindMap();
+    return map && !map->IsDungeon() && MovementAction::isUseful();
+}
 
 bool NewRpgBaseAction::MoveFarTo(WorldPosition dest)
 {

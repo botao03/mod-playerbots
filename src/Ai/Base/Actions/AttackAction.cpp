@@ -65,6 +65,9 @@ bool AttackAction::Attack(Unit* target, bool /*with_pet*/ /*true*/)
         return false;
     }
 
+    if (auto focus = botAI->DungeonAssistTarget(); focus && *focus != target)
+        return false;
+
     if (!target->IsInWorld())
     {
         if (verbose)
@@ -225,19 +228,9 @@ bool AttackAction::Attack(Unit* target, bool /*with_pet*/ /*true*/)
     return true;
 }
 
-bool AttackDuelOpponentAction::isUseful()
-{
-    return sPlayerbotAIConfig.PvpCombatTactics ? IsPvpSituationActive(botAI, PvpSituation::DuelStart)
-                                               : AI_VALUE(Unit*, "duel target") != nullptr;
-}
+bool AttackDuelOpponentAction::isUseful() { return IsPvpSituationActive(botAI, PvpSituation::DuelStart); }
 
-bool AttackDuelOpponentAction::Execute(Event /*event*/)
-{
-    if (sPlayerbotAIConfig.PvpCombatTactics && !isUseful())
-        return false;
-    Unit* target = sPlayerbotAIConfig.PvpCombatTactics ? GetPvpDuelOpponent(botAI) : AI_VALUE(Unit*, "duel target");
-    return Attack(target);
-}
+bool AttackDuelOpponentAction::Execute(Event /*event*/) { return isUseful() && Attack(bot->duel->Opponent); }
 
 bool MeleeAction::isUseful()
 {

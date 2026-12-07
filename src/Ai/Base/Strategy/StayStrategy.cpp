@@ -7,6 +7,11 @@
 #include "StayStrategy.h"
 #include "Playerbots.h"
 
+bool StayStrategy::ShouldHoldPosition(PlayerbotAI* botAI)
+{
+    return !IsAcceptedDuel(botAI->GetBot()) && botAI->HasStrategy("stay", botAI->GetState());
+}
+
 void StayStrategy::InitTriggers(std::vector<TriggerNode*>& triggers)
 {
     triggers.push_back(
